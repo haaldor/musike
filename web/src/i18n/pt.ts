@@ -1,4 +1,6 @@
-import type { Messages } from "./en";
+import type { Language, Messages } from "./en";
+
+export const language: Language = { id: "pt-BR", name: "Português (Brasil)" };
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -54,6 +56,8 @@ export const pt: Messages = {
     favorites: "Favoritas",
     recentlyPlayed: "Tocadas recentemente",
     history: "Histórico",
+    donate: "Apoie o projeto",
+    donateHint: "Faça uma doação para o Musike continuar (abre o Buy Me a Coffee)",
   },
 
   home: {
@@ -69,6 +73,40 @@ export const pt: Messages = {
     create: "Criar",
     playlistSub: (n) => `Playlist · ${count(n, "faixa", "faixas")}`,
     noPlaylists: "Você ainda não tem playlists. Crie uma aqui ou use o menu de qualquer faixa para começar uma.",
+  },
+
+  recap: {
+    pageTitle: "Retrospectiva",
+    entry: (year) => `Sua retrospectiva ${year}`,
+    entrySub: "Músicas, artistas e mais",
+    banner: (year) => `Sua retrospectiva ${year} está pronta`,
+    bannerBody: "As músicas e os artistas que você mais ouviu, e quando você ouviu.",
+    title: (year) => `Sua retrospectiva ${year}`,
+    minutesListened: "minutos ouvidos",
+    summary: (tracks, artists, plays) => `${tracks} músicas de ${artists} artistas, em ${plays} reproduções.`,
+    since: (date) => `Contando desde ${date}, quando o Musike começou a registrar.`,
+    topSong: "Sua música do ano",
+    topSongs: "Mais ouvidas",
+    topArtists: "Artistas mais ouvidos",
+    playsAndMinutes: (plays, minutes) => `${plays} reproduções · ${minutes} min`,
+    plays: (plays) => `${plays} reproduções`,
+    minutesShort: (minutes) => `${minutes} min`,
+    savePlaylist: (n) => `Salvar as ${n} mais ouvidas como playlist`,
+    playlistName: (year) => `Minhas mais ouvidas de ${year}`,
+    byMonth: "Minutos ouvidos por mês",
+    bestMonth: (month) => `${month.charAt(0).toUpperCase()}${month.slice(1)} foi o seu mês`,
+    when: "Quando você ouve",
+    dayPart: { night: "Você é da madrugada", morning: "Você é da manhã", afternoon: "As tardes são suas", evening: "Você é da noite" },
+    dayPartBody: (minutes) => `${minutes} minutos nessa parte do dia.`,
+    topDay: "Seu dia recorde",
+    topDayBody: (minutes) => `${minutes} minutos de música nesse dia.`,
+    streak: "Maior sequência",
+    streakDays: (n) => `${count(n, "dia seguido", "dias seguidos")}`,
+    streakBody: "Dias em sequência com alguma música.",
+    year: "Ano",
+    openFailed: "Não deu para abrir sua retrospectiva",
+    emptyTitle: (year) => `Nada registrado em ${year} ainda`,
+    emptyBody: "O Musike conta cada música que você ouve por 30 segundos ou mais, a partir desta versão. Volte depois de alguns dias de música.",
   },
 
   collection: {
@@ -115,12 +153,15 @@ export const pt: Messages = {
       video: "Alternar vídeo",
       theater: "Maximizar vídeo",
       queue: "Fila",
+      lyrics: "Letra",
       search: "Buscar",
       help: "Esta lista",
     },
   },
 
   player: {
+    skippedNonMusic: "Pulou um trecho sem música",
+    listenOnYoutube: "Ouvir no YouTube",
     repeatOff: "Repetir: desligado",
     repeatAll: "Repetir: fila",
     repeatOne: "Repetir: faixa",
@@ -171,11 +212,37 @@ export const pt: Messages = {
     startRadio: "Iniciar rádio desta faixa",
     upNext: "A seguir",
     tabPlaying: "Tocando",
+    tabLyrics: "Letra",
     tabQueue: "Fila",
-    panel: "Tocando agora e fila",
+    panel: "Tocando agora, letra e fila",
     closePanel: "Fechar painel",
     backToPlayer: "Voltar ao player",
     showQueue: "Ver fila",
+  },
+
+  lyrics: {
+    show: "Letra",
+    title: "Letra",
+    loading: "Buscando a letra…",
+    none: "Não encontrei a letra desta faixa.",
+    error: "Não consegui carregar a letra. Verifique a conexão e tente de novo.",
+    retry: "Tentar de novo",
+    instrumental: "Faixa instrumental: não há letra para acompanhar.",
+    unsynced: "Esta letra não tem marcação de tempo, então o app não consegue acompanhar a música. Clique numa linha para tocar a partir dela.",
+    source: "Letra de",
+  },
+
+  sleep: {
+    show: "Timer de sono",
+    title: "Timer de sono",
+    hint: "O timer conta em tempo real; deixe o app aberto.",
+    minutes: (n: number) => (n === 1 ? "1 minuto" : `${n} minutos`),
+    endOfTrack: "Fim da faixa",
+    off: "Desligado",
+    remaining: (time: string) => `Pausa em ${time}`,
+    active: (time: string) => `Timer de sono: ${time}`,
+    atEnd: "Para ao fim desta faixa",
+    ended: "Timer de sono: reprodução pausada",
   },
 
   queue: {
@@ -202,6 +269,8 @@ export const pt: Messages = {
   },
 
   trackMenu: {
+    select: "Selecionar",
+    deselect: "Desmarcar",
     actionsFor: (title) => `Ações para ${title}`,
     playNow: "Tocar agora",
     playNext: "Tocar a seguir",
@@ -210,6 +279,7 @@ export const pt: Messages = {
     addToPlaylist: "Adicionar à playlist",
     removeFromPlaylist: "Remover desta playlist",
     openYoutube: "Abrir no YouTube",
+    goToArtist: "Ir para o artista",
   },
 
   trackList: {
@@ -232,6 +302,8 @@ export const pt: Messages = {
     genres: "Gêneros",
     list: "Buscar lista",
     youtubeLink: "Link do YouTube",
+    ytPlaylistLink: "Playlist do YouTube",
+    ytPlaylistOpen: "Abra para tocar inteira ou salvar como playlist do Musike",
     linkError: "Não foi possível abrir esse link. Confira se o vídeo é público.",
     failed: "A busca falhou",
     nothingFound: "Nada encontrado",
@@ -243,6 +315,7 @@ export const pt: Messages = {
       "Busque por música, artista ou álbum. Para clipes e ao vivo, use a aba Vídeos. Também dá para colar um link do YouTube.",
     exploreGenres: "Explorar por gênero",
     albums: "Álbuns",
+    artists: "Artistas",
   },
 
   batch: {
@@ -270,6 +343,7 @@ export const pt: Messages = {
     all: "Todas",
     countShort: (n, total) => `${n} de ${total}`,
     count: (n, total) => `${n} de ${count(total, "música", "músicas")}`,
+    remove: "Remover",
   },
 
   genre: {
@@ -304,6 +378,8 @@ export const pt: Messages = {
   album: {
     fallbackName: "Álbum",
     openFailed: "Não deu para abrir este álbum",
+    ytFallbackName: "Playlist do YouTube",
+    ytOpenFailed: "Não deu para abrir esta playlist",
     play: (title) => `Tocar ${title}`,
     shuffle: "Tocar em ordem aleatória",
     saveAsPlaylist: "Salvar como playlist",
@@ -314,6 +390,13 @@ export const pt: Messages = {
 
   settings: {
     title: "Ajustes",
+    playback: "Reprodução",
+    normalize: "Volume igual entre faixas",
+    normalizeBody: "Abaixa as faixas que o YouTube mediu como mais altas que as outras, como o próprio YouTube faz",
+    skipNonMusic: "Pular os trechos sem música",
+    skipNonMusicBody: "Introduções faladas e cenas sem música dos clipes, marcadas pela comunidade do SponsorBlock",
+    discord: "Mostrar no Discord",
+    discordBody: "\"Ouvindo\" no seu perfil do Discord, enquanto uma música toca e o Discord está aberto",
     appearance: "Aparência",
     theme: "Tema",
     dark: "Escuro",
@@ -410,6 +493,31 @@ export const pt: Messages = {
     newer: "Backup feito por uma versão mais nova do Musike. Atualize o app para importar.",
   },
 
+  spotify: {
+    title: "Importar do Spotify",
+    body: 'Traga suas playlists do Spotify: abra o Exportify, entre com o Spotify e clique em "Export All". Depois escolha o zip que ele salvar (ou qualquer um dos CSVs). O Musike encontra cada música no YouTube Music.',
+    open: "Abrir o Exportify",
+    pick: "Escolher arquivo",
+    pickLabel: "Escolha o zip ou os CSVs do Exportify",
+    reading: "Lendo",
+    files: (n) => `${n} arquivos`,
+    summary: (playlists, songs) => `${count(playlists, "playlist", "playlists")} · ${count(songs, "música", "músicas")}`,
+    matching: (done, total, found) => `Buscando ${done}/${total} · ${count(found, "encontrada", "encontradas")}`,
+    keepOpen: "Bibliotecas grandes levam alguns minutos. Pode fechar as Configurações; a busca continua.",
+    found: "encontradas",
+    notFound: "não encontradas",
+    failed: "falha na busca",
+    showMissing: "Músicas não encontradas",
+    mergeNote: 'As "Liked Songs" viram Favoritas. A importação se junta à sua biblioteca e nunca apaga nada.',
+    stop: "Parar",
+    continueN: (n) => `Continuar (${n})`,
+    importN: (n) => `Importar ${count(n, "música", "músicas")}`,
+    untitled: (n) => `Playlist do Spotify ${n}`,
+    unreadable: "Não deu para ler o arquivo. Escolha o zip ou os CSVs que o Exportify salvou.",
+    noCsv: "Nenhum CSV aqui. Escolha o zip que o Exportify salvou, ou os CSVs dele.",
+    notExportify: "Esses CSVs não parecem exportações do Exportify.",
+  },
+
   toasts: {
     dismiss: (message) => `${message}. Fechar aviso`,
     addedFavorite: "Adicionada às Favoritas",
@@ -418,6 +526,8 @@ export const pt: Messages = {
     addedFavorites: (n) => `${n} faixas adicionadas às Favoritas`,
     playlistCreated: (name) => `Playlist "${name}" criada`,
     playlistDeleted: "Playlist excluída",
+    removedFavorites: (n) => `${n === 1 ? "1 faixa removida" : `${n} faixas removidas`} das Favoritas`,
+    removedFromPlaylist: (n) => `${n === 1 ? "1 faixa removida" : `${n} faixas removidas`} da playlist`,
     addedTo: (name) => `Adicionada a "${name}"`,
     addedManyTo: (n, name) => `${n} faixas adicionadas a "${name}"`,
     allAlreadyIn: (name) => `Já estavam todas em "${name}"`,
@@ -425,3 +535,5 @@ export const pt: Messages = {
     ytdlpUpdate: (version) => `Nova versão do yt-dlp disponível (${version})`,
   },
 };
+
+export default pt;

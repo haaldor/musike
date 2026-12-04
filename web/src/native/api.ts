@@ -10,16 +10,22 @@ import {
   genreArtists,
   genres,
   searchAlbums,
+  searchArtists,
+  youtubePlaylist,
+  YT_PLAYLIST_ID,
 } from "../../../server/src/browse";
 import { msg, tr, type MsgKey } from "../../../server/src/i18n";
 import * as library from "../../../server/src/library";
+import { loudnessOf } from "../../../server/src/directAudio";
+import { lyricsFor } from "../../../server/src/lyrics";
 import { findVideoFor, radio, search, suggestions } from "../../../server/src/search";
 import { HttpError, VIDEO_ID } from "../../../server/src/types";
 import { getLang, getT } from "../i18n";
 import { ApiError, type MusikeApi, type SystemInfo } from "../lib/apiTypes";
 import "./android";
 import { media } from "./media";
-import { nativeStorage } from "./storage";
+import { nativeFile, nativeStorage } from "./storage";
+import { recap, recordListen, sanitizeListen, useStatsStorage } from "../../../server/src/stats";
 import { forgetUrl, resolveAudio } from "./streams";
 
 // The Android backend: the Musike server's own code (search, genres, artists, albums, library), running on the
@@ -27,6 +33,7 @@ import { forgetUrl, resolveAudio } from "./streams";
 export * from "../lib/apiTypes";
 
 library.useLibraryStorage(nativeStorage);
+useStatsStorage(nativeFile("stats"));
 
 const fail = (status: number, key: MsgKey) => new ApiError(status, tr(getLang(), msg(key)));
 
@@ -80,8 +87,17 @@ export const api: MusikeApi = {
       if (!ALBUM_ID.test(id)) throw fail(400, "invalidAlbum");
       return albumPage(id, getLang());
     }, signal),
+  youtubePlaylist: (id, signal) =>
+    call(async () => {
+      if (!YT_PLAYLIST_ID.test(id)) throw fail(400, "invalidYtPlaylist");
+      return youtubePlaylist(id, getLang());
+    }, signal),
   searchAlbums: (q, signal) => call(() => searchAlbums(q.trim().slice(0, 200), getLang()), signal),
+  searchArtists: (q, signal) => call(() => searchArtists(q.trim().slice(0, 200), getLang()), signal),
   videoFor: (t) => call(() => findVideoFor(t.id, t.title, t.artist, t.duration)),
+  lyrics: (t, signal) =>
+    call(() => lyricsFor({ id: t.id, title: t.title, artist: t.artist, album: t.album, duration: t.duration }), signal),
+  loudness: (id) => call(() => loudnessOf(id)),
   prepare: (id, signal) =>
     call(async () => {
       if (!VIDEO_ID.test(id)) throw fail(400, "invalidVideoId");
@@ -93,6 +109,8 @@ export const api: MusikeApi = {
   addFavorite: (t) => call(async () => ({ favorites: await library.addFavorite(library.sanitizeTrack(t)) })),
   addFavorites: (list) => call(async () => ({ favorites: await library.addFavorites(tracks(list)) })),
   removeFavorite: (id) => call(async () => ({ favorites: await library.removeFavorite(id) })),
+  recordListen: (listen) => call(() => recordListen(sanitizeListen(listen))),
+  recap: (year, signal) => call(() => recap(year), signal),
   pushHistory: (t) => call(async () => ({ history: await library.pushHistory(library.sanitizeTrack(t)) })),
   createPlaylist: (name, list = []) => call(() => library.createPlaylist(name, tracks(list))),
   renamePlaylist: (id, name) => call(() => library.renamePlaylist(id, name)),

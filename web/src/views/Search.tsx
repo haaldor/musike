@@ -6,12 +6,14 @@ import {
   ListBulletsIcon,
   MagnifyingGlassIcon,
   PlayIcon,
+  PlaylistIcon,
   WarningCircleIcon,
   XIcon,
 } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { AlbumGrid } from "../components/AlbumTiles";
+import { ArtistGrid } from "../components/ArtistTiles";
 import { Artwork } from "../components/Artwork";
 import { GenrePanel } from "../components/GenrePanel";
 import { EmptyState, PageHeader } from "../components/Page";
@@ -21,7 +23,7 @@ import { api } from "../lib/api";
 import { useT } from "../i18n";
 import { cn } from "../lib/format";
 import { paths } from "../lib/routes";
-import type { AlbumCard, Track } from "../lib/types";
+import type { AlbumCard, ArtistCard, Track } from "../lib/types";
 import { usePlayer } from "../player/player";
 import { parseList } from "./BatchSearch";
 
@@ -55,8 +57,25 @@ function videoIdFromUrl(text: string): string | null {
   }
 }
 
-type Kind = "song" | "video" | "album";
-const KIND_PARAM: Record<Kind, string | null> = { song: null, video: "videos", album: "albums" };
+/**
+ * The playlist in a YouTube or YouTube Music link (`list=`). Mixes ("RD…") are left out: YouTube makes them up for
+ * each viewer and can't hand them over as a list, so a link with one plays its video instead.
+ */
+function playlistIdFromUrl(text: string): string | null {
+  try {
+    const url = new URL(text.trim());
+    if (!/(^|\.)youtube\.com$|^youtu\.be$/.test(url.hostname)) return null;
+    const list = url.searchParams.get("list");
+    return list && /^(?!RD)[\w-]{12,64}$/.test(list) ? list : null;
+  } catch {
+    return null;
+  }
+}
+
+type Kind = "song" | "video" | "album" | "artist";
+const KIND_PARAM: Record<Kind, string | null> = { song: null, video: "videos", album: "albums", artist: "artists" };
+const kindOf = (param: string | null): Kind =>
+  (Object.keys(KIND_PARAM) as Kind[]).find((k) => KIND_PARAM[k] !== null && KIND_PARAM[k] === param) ?? "song";
 
 // The genre panel stays open when coming back from a genre page.
 let genresOpenMemo = false;
@@ -64,11 +83,12 @@ let genresOpenMemo = false;
 export default function Search() {
   const [params, setParams] = useSearchParams();
   const q = params.get("q") ?? "";
-  const kind: Kind = params.get("type") === "videos" ? "video" : params.get("type") === "albums" ? "album" : "song";
+  const kind = kindOf(params.get("type"));
   const t = useT();
   const [text, setText] = useState(q);
   const [results, setResults] = useState<Track[] | null>(null);
   const [albums, setAlbums] = useState<AlbumCard[] | null>(null);
+  const [artists, setArtists] = useState<ArtistCard[] | null>(null);
   const [state, setState] = useState<"idle" | "loading" | "ok" | "error">("idle");
   const [error, setError] = useState("");
   const [suggestions, setSuggestions] = useState<string[]>([]);
@@ -80,7 +100,10 @@ export default function Search() {
   const isMd = useMediaQuery(MD);
   const playTrack = usePlayer((s) => s.playTrack);
 
-  const linkId = videoIdFromUrl(text);
+  const videoId = videoIdFromUrl(text);
+  const listId = playlistIdFromUrl(text);
+  // A pasted link opens what it points to (a video, a playlist or both) instead of searching for its text.
+  const linkId = videoId ?? listId;
   // "a, b, c" probably means three songs; offer to search each one (titles can have commas, so only offer).
   const listTerms = linkId || !text.includes(",") ? [] : parseList(text);
 
@@ -111,15 +134,24 @@ export default function Search() {
     if (!q) {
       setResults(null);
       setAlbums(null);
+      setArtists(null);
       setState("idle");
       return;
     }
     const ctrl = new AbortController();
     setState("loading");
-    const found: Promise<number> =
+    // Only the list for the current tab is kept, so switching tabs never shows another tab's results.
+    const show = (next: { tracks?: Track[]; albums?: AlbumCard[]; artists?: ArtistCard[] }) => {
+      setResults(next.tracks ?? null);
+      setAlbums(next.albums ?? null);
+      setArtists(next.artists ?? null);
+    };
+    const found: Promise<unknown> =
       kind === "album"
-        ? api.searchAlbums(q, ctrl.signal).then((list) => (setAlbums(list), setResults(null), list.length))
-        : api.search(q, kind, ctrl.signal).then((list) => (setResults(list), setAlbums(null), list.length));
+        ? api.searchAlbums(q, ctrl.signal).then((list) => show({ albums: list }))
+        : kind === "artist"
+          ? api.searchArtists(q, ctrl.signal).then((list) => show({ artists: list }))
+          : api.search(q, kind, ctrl.signal).then((list) => show({ tracks: list }));
     found
       .then(() => {
         setState("ok");
@@ -152,11 +184,11 @@ export default function Search() {
   }, [text, linkId]);
 
   useEffect(() => {
-    if (!linkId) return setLinkTrack(null);
+    if (!videoId) return setLinkTrack(null);
     const ctrl = new AbortController();
     setLinkTrack("loading");
     api
-      .prepare(linkId, ctrl.signal)
+      .prepare(videoId, ctrl.signal)
       .then((r) =>
         setLinkTrack({
           id: r.id,
@@ -170,7 +202,7 @@ export default function Search() {
       )
       .catch((e: Error) => e.name !== "AbortError" && setLinkTrack("error"));
     return () => ctrl.abort();
-  }, [linkId]);
+  }, [videoId]);
 
   useEffect(() => {
     if (isMd && !q) input.current?.focus();
@@ -183,7 +215,7 @@ export default function Search() {
       aria-selected={kind === k}
       onClick={() => setQuery(text || q, k)}
       className={cn(
-        "h-9 rounded-full px-4 text-sm font-medium transition-colors duration-200",
+        "h-9 shrink-0 rounded-full px-4 text-sm font-medium transition-colors duration-200",
         kind === k ? "bg-fg text-bg" : "bg-surface-3 text-fg-2 hover:text-fg",
       )}
     >
@@ -275,10 +307,11 @@ export default function Search() {
 
         {!linkId && (
           <div className="flex flex-wrap items-center gap-2">
-            <div role="tablist" aria-label={t.search.resultType} className="flex gap-2">
+            <div role="tablist" aria-label={t.search.resultType} className="no-scrollbar flex max-w-full gap-2 overflow-x-auto">
               {tab("song", t.search.songs)}
               {tab("video", t.search.videos)}
               {tab("album", t.search.albums)}
+              {tab("artist", t.search.artists)}
             </div>
             <span className="flex-1" />
             <div className="flex items-center gap-1">
@@ -311,7 +344,26 @@ export default function Search() {
 
       <div className="mt-4 px-2 md:px-3">
         {linkId && (
-          <div className="px-2 md:px-3">
+          <div className="flex flex-col gap-3 px-2 md:px-3">
+            {listId && (
+              <Link
+                to={paths.youtubePlaylist(listId)}
+                className="flex w-full items-center gap-4 rounded-[16px] bg-surface-2 p-3 text-left ring-1 ring-line transition-colors hover:bg-surface-3"
+              >
+                <span className="grid aspect-video w-28 shrink-0 place-items-center rounded-[10px] bg-accent-soft text-accent-text md:w-36">
+                  <PlaylistIcon size={32} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-accent-text">
+                    <LinkIcon size={14} /> {t.search.ytPlaylistLink}
+                  </span>
+                  <span className="mt-1 line-clamp-2 font-medium">{t.search.ytPlaylistOpen}</span>
+                </span>
+                <span className="grid size-12 shrink-0 place-items-center rounded-full bg-surface-3">
+                  <ArrowRightIcon size={22} />
+                </span>
+              </Link>
+            )}
             {linkTrack === "loading" && <TrackListSkeleton rows={1} />}
             {linkTrack && linkTrack !== "loading" && linkTrack !== "error" && (
               <button
@@ -358,6 +410,12 @@ export default function Search() {
 
         {!linkId && state === "ok" && albums && (albums.length ? (
           <AlbumGrid albums={albums} />
+        ) : (
+          <EmptyState icon={<MagnifyingGlassIcon size={28} />} title={t.search.nothingFound} body={t.search.nothingFoundBody(q, t.search.songs)} />
+        ))}
+
+        {!linkId && state === "ok" && artists && (artists.length ? (
+          <ArtistGrid artists={artists} />
         ) : (
           <EmptyState icon={<MagnifyingGlassIcon size={28} />} title={t.search.nothingFound} body={t.search.nothingFoundBody(q, t.search.songs)} />
         ))}

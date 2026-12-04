@@ -10,10 +10,13 @@ import {
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { LANGUAGES, useI18n, useT, type Lang } from "../i18n";
 import { capabilities, type Channel } from "../lib/api";
+import { desktop } from "../lib/desktop";
 import { cn } from "../lib/format";
 import { useSystem } from "../stores/system";
 import { useUi } from "../stores/ui";
 import { BackupSection } from "./BackupSection";
+import { PlaybackSection } from "./PlaybackSection";
+import { SpotifyImport } from "./SpotifyImport";
 import { AccentPicker, LayoutSection } from "./CustomizeSection";
 import { Modal } from "./Modal";
 
@@ -47,6 +50,16 @@ function Segmented<T extends string>({
       ))}
     </div>
   );
+}
+
+/**
+ * The "install it yourself" hint is shell-specific: winget only exists on Windows, so the desktop app
+ * picks the command for the platform it is running on. The browser build has no bridge and keeps winget.
+ */
+function depFix(tool: "deno" | "ffmpeg", platform: string | undefined): string {
+  if (!platform || platform === "win32") return tool === "deno" ? "winget install DenoLand.Deno" : "winget install yt-dlp.FFmpeg";
+  if (platform === "darwin") return `brew install ${tool}`;
+  return tool === "deno" ? "curl -fsSL https://deno.land/install.sh | sh" : "sudo apt install ffmpeg";
 }
 
 function Dependency({ name, role, path, fix }: { name: string; role: string; path: string | null; fix: string }) {
@@ -144,17 +157,37 @@ export function SettingsDialog() {
           <h3 className="flex items-center gap-1.5 text-xs font-medium text-fg-3">
             <TranslateIcon size={14} /> {t.settings.language}
           </h3>
-          <Segmented
-            label={t.settings.language}
-            value={lang}
-            onChange={setLang}
-            options={LANGUAGES.map(({ id, name }): [Lang, ReactNode] => [id, <span lang={id}>{name}</span>])}
-          />
+          {/* Side by side while they fit; a list once more languages come. */}
+          {LANGUAGES.length <= 3 ? (
+            <Segmented
+              label={t.settings.language}
+              value={lang}
+              onChange={setLang}
+              options={LANGUAGES.map(({ id, name }): [Lang, ReactNode] => [id, <span lang={id}>{name}</span>])}
+            />
+          ) : (
+            <select
+              aria-label={t.settings.language}
+              value={lang}
+              onChange={(e) => setLang(e.target.value)}
+              className="h-11 rounded-full bg-surface-1 px-4 text-sm font-medium ring-1 ring-line"
+            >
+              {LANGUAGES.map(({ id, name }) => (
+                <option key={id} value={id} lang={id}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          )}
         </section>
+
+        <PlaybackSection />
 
         <LayoutSection />
 
         <BackupSection />
+
+        <SpotifyImport />
 
         {capabilities.engineSettings && (
         <section className="flex flex-col gap-3">
@@ -237,8 +270,8 @@ export function SettingsDialog() {
 
           {info && (
             <ul className="divide-y divide-line px-1">
-              <Dependency name="Deno" role={t.settings.denoRole} path={info.deno} fix="winget install DenoLand.Deno" />
-              <Dependency name="FFmpeg" role={t.settings.ffmpegRole} path={info.ffmpeg} fix="winget install yt-dlp.FFmpeg" />
+              <Dependency name="Deno" role={t.settings.denoRole} path={info.deno} fix={depFix("deno", desktop?.platform)} />
+              <Dependency name="FFmpeg" role={t.settings.ffmpegRole} path={info.ffmpeg} fix={depFix("ffmpeg", desktop?.platform)} />
             </ul>
           )}
         </section>

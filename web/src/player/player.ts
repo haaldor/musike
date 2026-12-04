@@ -2,7 +2,9 @@ import { create } from "zustand";
 import { getT, useT } from "../i18n";
 import { api, capabilities, explainStreamError, streamSource, systemMedia, type ApiError, type ErrorCode } from "../lib/api";
 import { createAudio } from "../lib/audio";
+import { desktop, type DesktopPresence } from "../lib/desktop";
 import { shuffled } from "../lib/format";
+import { offTopicSegments, type Segment } from "../lib/sponsorblock";
 import type { Track } from "../lib/types";
 import { useLibrary } from "../stores/library";
 import { openSettings } from "../stores/system";
@@ -13,6 +15,9 @@ export type Repeat = "off" | "all" | "one";
 export type StatusNote = "findingClip" | "preparingHd" | "loadingVideo" | "fetchingRadio" | { error: string };
 export type Status = "idle" | "loading" | "playing" | "paused" | "error";
 type Kind = "audio" | "video";
+
+/** Pause when this runs out: after a number of minutes, or at the end of the track that is playing. */
+export type SleepTimer = { kind: "minutes"; minutes: number; endsAt: number } | { kind: "track" };
 type Quality = "sd" | "hd";
 
 interface PlayerState {
@@ -39,6 +44,14 @@ interface PlayerState {
   preferVideo: boolean;
   quality: Quality;
   autoRadio: boolean;
+  /** Turn tracks YouTube measured as loud down to the level of the rest, as YouTube does. */
+  normalize: boolean;
+  /** Skip the parts of music videos that aren't the song (SponsorBlock's "non-music" segments). */
+  skipNonMusic: boolean;
+  /** Desktop app: show what plays on the person's Discord profile ("Listening to"). */
+  discord: boolean;
+  /** Deliberately not persisted: a timer set one night shouldn't silence the app the next day. */
+  sleepTimer: SleepTimer | null;
 
   playList: (tracks: Track[], start?: number) => void;
   playTrack: (track: Track) => void;
@@ -59,6 +72,11 @@ interface PlayerState {
   setPreferVideo: (on: boolean) => void;
   setQuality: (q: Quality) => void;
   setAutoRadio: (on: boolean) => void;
+  setNormalize: (on: boolean) => void;
+  setSkipNonMusic: (on: boolean) => void;
+  setDiscord: (on: boolean) => void;
+  /** Minutes, "track" (stop at the end of the current track), or null to turn it off. */
+  setSleepTimer: (choice: number | "track" | null) => void;
 }
 
 // Media elements live outside React so playback survives any re-render or route change.
@@ -78,6 +96,67 @@ let pendingSeek = 0;
 let token = 0;
 let recordedToken = -1;
 
+/**
+ * The playing video's non-music segments (SponsorBlock), and which of them were already skipped: each one is
+ * skipped once, so going back into one on purpose plays it.
+ */
+let segments: Segment[] = [];
+const skippedSegments = new Set<Segment>();
+
+/**
+ * Year in review: the seconds of the playing track actually heard (seeks and stalls don't count). Reported when
+ * the track is left or ends, if it reaches 30 seconds. The song is what counts, also when its music video plays.
+ */
+let heard: { track: Track | null; seconds: number; last: number } = { track: null, seconds: 0, last: -1 };
+
+function reportListen() {
+  const { track, seconds } = heard;
+  heard = { track: null, seconds: 0, last: -1 };
+  if (!track || seconds < 30) return;
+  const now = new Date();
+  api
+    .recordListen({
+      track,
+      seconds: Math.round(seconds),
+      year: now.getFullYear(),
+      month: now.getMonth() + 1,
+      day: now.getDate(),
+      hour: now.getHours(),
+    })
+    .catch(() => {});
+}
+
+/** Volume normalization: the playing track's volume factor (1 = as it comes), and each factor looked up so far. */
+let gain = 1;
+const gains = new Map<string, number>();
+/** Never quieter than this, whatever YouTube says. */
+const GAIN_FLOOR = 0.3;
+
+/**
+ * YouTube's loudness for a track (dB above its reference) as a volume factor. Like YouTube's own player, it only
+ * turns loud tracks down: a media element can't play louder than its volume 1.
+ */
+const gainFromDb = (db: number | null) => (db !== null && db > 0 ? Math.max(GAIN_FLOOR, 10 ** (-db / 20)) : 1);
+
+function loadGain(id: string): Promise<number> {
+  const known = gains.get(id);
+  if (known !== undefined) return Promise.resolve(known);
+  return api.loudness(id).then(
+    (db) => {
+      const g = gainFromDb(db);
+      gains.set(id, g);
+      return g;
+    },
+    () => 1, // unknown this time: played as it comes, asked again next time
+  );
+}
+
+/** The volume the media elements get: the person's choice, times the track's factor when normalizing. */
+function applyVolume() {
+  const s = usePlayer.getState();
+  audio.volume = videoEl.volume = s.normalize ? s.volume * gain : s.volume;
+}
+
 const STORAGE_KEY = "musike:player";
 
 interface Saved {
@@ -92,6 +171,9 @@ interface Saved {
   preferVideo: boolean;
   quality: Quality;
   autoRadio: boolean;
+  normalize: boolean;
+  skipNonMusic: boolean;
+  discord: boolean;
 }
 
 function readSaved(): Partial<Saved> {
@@ -199,8 +281,33 @@ export const usePlayer = create<PlayerState>((set, get) => {
       duration: track.duration,
       buffered: 0,
     });
-    media.volume = s.volume;
+    // A loud track is turned down from its first second when its factor is known (looked up with the
+    // previous track); otherwise as soon as it arrives.
+    const mediaId = mediaIdFor(track, kind);
+    const loadToken = token;
+    gain = gains.get(mediaId) ?? 1;
+    applyVolume();
     media.muted = s.muted;
+    if (!gains.has(mediaId)) {
+      void loadGain(mediaId).then((g) => {
+        if (loadToken !== token) return;
+        gain = g;
+        applyVolume();
+      });
+    }
+    segments = [];
+    skippedSegments.clear();
+    // Loading the same track again (quality change, a retry) keeps counting it as the same listen.
+    if (heard.track?.id !== track.id) {
+      reportListen();
+      heard.track = track;
+    }
+    heard.last = -1;
+    if (s.skipNonMusic) {
+      void offTopicSegments(mediaId).then((list) => {
+        if (loadToken === token) segments = list;
+      });
+    }
     const start = (src: string) => {
       media.src = src;
       if (autoplay) play(media);
@@ -241,16 +348,45 @@ export const usePlayer = create<PlayerState>((set, get) => {
     }
   }
 
+  /** Warms up the next track (and, in Video mode, finds and resolves its clip) so it starts quickly. */
+  function warmUpcoming() {
+    const s = get();
+    const upcoming = s.queue[s.index + 1];
+    if (!upcoming) return;
+    if (s.preferVideo) void lookupClip(upcoming).then((id) => api.prepare(id ?? upcoming.id).catch(() => {}));
+    else api.prepare(upcoming.id).catch(() => {});
+    void loadGain(upcoming.id);
+  }
+
   function onStarted() {
     const s = get();
     const track = s.queue[s.index];
     if (!track || recordedToken === token) return;
     recordedToken = token;
     useLibrary.getState().recordPlay(track);
+    warmUpcoming();
+  }
+
+  /** Pauses where the sleep timer asks, says so once, and clears itself. */
+  function sleepOut(atTrackEnd = false) {
+    if (atTrackEnd) {
+      // The track is over: don't let the pause event be filtered out (media.ended) or the UI look mid-song.
+      set({ sleepTimer: null, status: "paused", position: 0, statusText: null });
+    } else {
+      activeMedia()?.pause();
+      set({ sleepTimer: null });
+    }
+    toast(getT().sleep.ended);
   }
 
   function onEnded() {
     const s = get();
+    // Every time through counts, also when one track repeats.
+    const finished = heard.track;
+    reportListen();
+    heard.track = finished;
+    // "End of track" wins over queue, repeat and autoplay radio: the user asked to stop here.
+    if (s.sleepTimer?.kind === "track") return sleepOut(true);
     if (s.repeat === "one") {
       const media = activeMedia();
       if (media) {
@@ -301,6 +437,21 @@ export const usePlayer = create<PlayerState>((set, get) => {
     });
   }
 
+  /** Jumps over a non-music segment when playback enters one (see `segments`). */
+  function skipNonMusic(media: HTMLMediaElement) {
+    if (!segments.length || !get().skipNonMusic) return;
+    const at = media.currentTime;
+    const segment = segments.find((s) => at >= s.start && at < s.end - 0.5 && !skippedSegments.has(s));
+    if (!segment) return;
+    const first = skippedSegments.size === 0;
+    skippedSegments.add(segment);
+    // A segment that runs to the end (a long outro) ends the track.
+    const end = Number.isFinite(media.duration) ? Math.min(segment.end, media.duration) : segment.end;
+    media.currentTime = end;
+    set({ position: end });
+    if (first) toast(getT().player.skippedNonMusic);
+  }
+
   function wire(media: HTMLMediaElement) {
     const isActive = () => activeMedia() === media;
     media.addEventListener("loadedmetadata", () => {
@@ -335,6 +486,13 @@ export const usePlayer = create<PlayerState>((set, get) => {
     media.addEventListener("timeupdate", () => {
       if (!isActive() || pendingSeek > 0) return;
       if (Math.abs(media.currentTime - get().position) >= 0.2) set({ position: media.currentTime });
+      if (get().status === "playing") {
+        const at = media.currentTime;
+        const step = at - heard.last;
+        if (heard.last >= 0 && step > 0 && step < 2) heard.seconds += step;
+        heard.last = at;
+      }
+      skipNonMusic(media);
       syncSystemMedia(); // throttled on the other side
     });
     media.addEventListener("progress", () => {
@@ -361,6 +519,12 @@ export const usePlayer = create<PlayerState>((set, get) => {
     load(s.index, { startAt: s.position, autoplay: wasPlaying });
   };
 
+  // The countdown runs on wall-clock time (timers are throttled in a hidden tab, the clock is not).
+  setInterval(() => {
+    const timer = get().sleepTimer;
+    if (timer?.kind === "minutes" && Date.now() >= timer.endsAt) sleepOut();
+  }, 1000);
+
   return {
     queue: saved.queue ?? [],
     original: saved.original ?? null,
@@ -381,6 +545,10 @@ export const usePlayer = create<PlayerState>((set, get) => {
     preferVideo: capabilities.video && (saved.preferVideo ?? false),
     quality: saved.quality ?? "sd",
     autoRadio: saved.autoRadio ?? true,
+    normalize: saved.normalize ?? true,
+    skipNonMusic: saved.skipNonMusic ?? true,
+    discord: saved.discord ?? true,
+    sleepTimer: null,
 
     playList: (tracks, start = 0) => {
       if (!tracks.length) return;
@@ -455,8 +623,20 @@ export const usePlayer = create<PlayerState>((set, get) => {
     startRadio: async (track) => {
       toast(getT().player.startingRadio(track.title));
       try {
-        const related = await api.radio(track.id);
-        get().playList([track, ...related.filter((t) => t.id !== track.id)], 0);
+        const related = (await api.radio(track.id)).filter((t) => t.id !== track.id);
+        const s = get();
+        const current = s.queue[s.index];
+        // Radio from the track that is on: it keeps going, uninterrupted, and the radio follows it.
+        if (current?.id === track.id && s.status !== "idle" && s.status !== "error") {
+          set({
+            queue: [current, ...(s.shuffle ? shuffled(related) : related)],
+            original: s.shuffle ? [current, ...related] : null,
+            index: 0,
+          });
+          warmUpcoming();
+          return;
+        }
+        get().playList([track, ...related], 0);
       } catch (e) {
         toast((e as Error).message, "error");
       }
@@ -519,10 +699,10 @@ export const usePlayer = create<PlayerState>((set, get) => {
 
     setVolume: (v) => {
       const volume = Math.max(0, Math.min(1, v));
-      audio.volume = videoEl.volume = volume;
       const muted = volume === 0 ? true : false;
       audio.muted = videoEl.muted = muted;
       set({ volume, muted });
+      applyVolume();
     },
 
     toggleMute: () => {
@@ -564,21 +744,30 @@ export const usePlayer = create<PlayerState>((set, get) => {
     },
 
     setAutoRadio: (autoRadio) => set({ autoRadio }),
+
+    setNormalize: (normalize) => {
+      set({ normalize });
+      applyVolume();
+    },
+
+    setSkipNonMusic: (skipNonMusic) => set({ skipNonMusic }),
+
+    setDiscord: (discord) => {
+      set({ discord });
+      desktop?.setPresenceEnabled?.(discord);
+    },
+
+    setSleepTimer: (choice) => {
+      if (choice === null) return set({ sleepTimer: null });
+      if (choice === "track") return set({ sleepTimer: { kind: "track" } });
+      const minutes = Math.max(1, Math.min(600, Math.round(choice)));
+      set({ sleepTimer: { kind: "minutes", minutes, endsAt: Date.now() + minutes * 60_000 } });
+    },
   };
 });
 
-audio.volume = videoEl.volume = usePlayer.getState().volume;
+applyVolume();
 audio.muted = videoEl.muted = usePlayer.getState().muted;
-
-// Prepare the next track whenever the queue or playback mode changes, including a restored queue starting.
-usePlayer.subscribe((s, prev) => {
-  const upcoming = s.queue[s.index + 1];
-  if (!upcoming || (upcoming.id === prev.queue[prev.index + 1]?.id && s.preferVideo === prev.preferVideo &&
-    !(s.status === "playing" && prev.status !== "playing"))) return;
-  if (s.preferVideo && capabilities.video) {
-    void lookupClip(upcoming).then((id) => api.prepare(id ?? upcoming.id, undefined, id ? "video" : "audio").catch(() => {}));
-  } else api.prepare(upcoming.id).catch(() => {});
-});
 
 export const selectCurrent = (s: PlayerState): Track | null => s.queue[s.index] ?? null;
 
@@ -600,6 +789,9 @@ function persist() {
     preferVideo: s.preferVideo,
     quality: s.quality,
     autoRadio: s.autoRadio,
+    normalize: s.normalize,
+    skipNonMusic: s.skipNonMusic,
+    discord: s.discord,
   };
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
@@ -609,6 +801,7 @@ function persist() {
 }
 setInterval(persist, 4000);
 addEventListener("pagehide", persist);
+addEventListener("pagehide", reportListen);
 document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && persist());
 
 // Media Session: lock-screen, headset and notification controls.
@@ -689,6 +882,73 @@ if ("mediaSession" in navigator) {
   }
   const restored = selectCurrent(usePlayer.getState());
   if (restored) setMetadata(restored);
+}
+
+// Discord's "Listening to" in the desktop app: sent when the track, play/pause or the position (a seek) changes.
+if (desktop?.setPresence) {
+  const bridge = desktop;
+  bridge.setPresenceEnabled?.(usePlayer.getState().discord);
+  let last: { id: string; startedAt: number } | null = null;
+  usePlayer.subscribe((s) => {
+    const track = s.queue[s.index];
+    if (!s.discord || s.status !== "playing" || !track) {
+      if (last) bridge.setPresence?.(null);
+      last = null;
+      return;
+    }
+    const startedAt = Date.now() - s.position * 1000;
+    if (last && last.id === track.id && Math.abs(last.startedAt - startedAt) < 3000) return;
+    last = { id: track.id, startedAt };
+    const presence: DesktopPresence = {
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+      art: track.art || track.thumb,
+      startedAt,
+      endsAt: s.duration > 0 ? startedAt + s.duration * 1000 : undefined,
+      url: `https://www.youtube.com/watch?v=${track.id}`,
+      buttonLabel: getT().player.listenOnYoutube,
+    };
+    bridge.setPresence?.(presence);
+  });
+}
+
+if (desktop?.platform === "win32" && desktop.updateMediaControls) {
+  let lastState = "";
+  const syncThumbar = () => {
+    const player = usePlayer.getState();
+    const track = player.queue[player.index];
+    const favorite = !!track && useLibrary.getState().isFavorite(track.id);
+    const playing = player.status === "playing" || player.status === "loading";
+    const t = getT();
+    const state = {
+      hasTrack: !!track,
+      playing,
+      favorite,
+      labels: {
+        favorite: favorite ? t.common.removeFromFavorites : t.common.addToFavorites,
+        previous: t.player.previous,
+        play: playing ? t.common.pause : t.common.play,
+        next: t.player.next,
+      },
+    };
+    const serialized = JSON.stringify(state);
+    if (serialized !== lastState) {
+      lastState = serialized;
+      desktop?.updateMediaControls?.(state);
+    }
+  };
+  usePlayer.subscribe(syncThumbar);
+  useLibrary.subscribe(syncThumbar);
+  desktop.onMediaAction?.((action) => {
+    const player = usePlayer.getState();
+    const track = player.queue[player.index];
+    if (action === "favorite" && track) void useLibrary.getState().toggleFavorite(track);
+    else if (action === "toggle") player.toggle();
+    else if (action === "next") player.next();
+    else if (action === "previous") player.prev();
+  });
+  syncThumbar();
 }
 
 /** The player's status line in the current language, or null when there is nothing to say. */

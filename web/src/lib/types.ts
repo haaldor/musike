@@ -3,6 +3,8 @@ export interface Track {
   title: string;
   artist: string;
   album?: string;
+  /** YouTube Music channel of the main artist, when known: opens their artist page. */
+  artistId?: string;
   duration: number;
   thumb: string;
   art: string;
@@ -58,6 +60,16 @@ export interface AlbumCard {
   art: string;
 }
 
+/** An artist as a search result. */
+export interface ArtistCard {
+  id: string;
+  name: string;
+  /** YouTube Music's own line, already in the app language: "Artist • 1.2M subscribers". */
+  info: string;
+  thumb: string;
+  art: string;
+}
+
 export interface ArtistPage {
   id: string;
   name: string;
@@ -66,6 +78,47 @@ export interface ArtistPage {
   tracks: Track[];
   albums: AlbumCard[];
   singles: AlbumCard[];
+}
+
+/** A track heard for 30 seconds or more, with the local date and hour (see server/src/stats.ts). */
+export interface Listen {
+  track: Track;
+  seconds: number;
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+}
+
+export interface RecapTrack {
+  track: Track;
+  plays: number;
+  minutes: number;
+}
+
+export interface RecapArtist {
+  name: string;
+  artistId?: string;
+  art: string;
+  plays: number;
+  minutes: number;
+}
+
+/** The year in review (server/src/stats.ts). */
+export interface Recap {
+  year: number;
+  years: number[];
+  since: number;
+  plays: number;
+  minutes: number;
+  trackCount: number;
+  artistCount: number;
+  topTracks: RecapTrack[];
+  topArtists: RecapArtist[];
+  months: number[];
+  hours: number[];
+  topDay: { month: number; day: number; minutes: number } | null;
+  streak: number;
 }
 
 export interface AlbumPage {
