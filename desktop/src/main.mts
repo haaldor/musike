@@ -1,9 +1,10 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, ipcMain, Menu, screen, shell } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, screen, shell } from "electron";
 import type { RunningServer } from "../../server/src/app.js";
 import { backupLibraryOnUpdate } from "./backup.js";
+import { DiscordPresence, type Presence } from "./discord.js";
 
 // No top-level await in this file: Electron only fires "ready" after the entry module finishes
 // evaluating, so awaiting it at the top level would hang forever.
@@ -53,9 +54,10 @@ interface WindowState {
 const stateFile = path.join(userData, "window.json");
 
 // The language picked in the web app, kept here so the splash screen (shown before the web app loads) uses it too.
-type Lang = "en" | "pt-BR";
+type Lang = string;
 const settingsFile = path.join(userData, "settings.json");
-const isLang = (v: unknown): v is Lang => v === "en" || v === "pt-BR";
+// Any language the web app has a file for; the splash falls back to English for the ones it has no texts for.
+const isLang = (v: unknown): v is Lang => typeof v === "string" && /^[a-z]{2,3}(-[A-Z]{2})?$/.test(v);
 
 function readLang(): Lang {
   try {
@@ -90,6 +92,50 @@ function saveWindowState(win: BrowserWindow) {
   }
 }
 
+// ── Windows taskbar thumbnail preview controls ──────────────────────────
+
+interface MediaState {
+  hasTrack: boolean;
+  playing: boolean;
+  favorite: boolean;
+  labels: { favorite: string; previous: string; play: string; next: string };
+}
+
+let currentMedia: MediaState | null = null;
+let thumbarReady = false;
+
+function setThumbarButtons(win: BrowserWindow, state: MediaState) {
+  const icon = (name: string) => nativeImage.createFromPath(path.join(here, `thumbar-${name}.png`));
+  const flags: Electron.ThumbarButton["flags"] = state.hasTrack ? [] : ["disabled"];
+  const buttons: Electron.ThumbarButton[] = [
+    {
+      icon: icon(state.favorite ? "favorite" : "add"),
+      tooltip: state.labels.favorite,
+      flags,
+      click: () => win.webContents.send("musike:media-action", "favorite"),
+    },
+    {
+      icon: icon("previous"),
+      tooltip: state.labels.previous,
+      flags,
+      click: () => win.webContents.send("musike:media-action", "previous"),
+    },
+    {
+      icon: icon(state.playing ? "pause" : "play"),
+      tooltip: state.labels.play,
+      flags,
+      click: () => win.webContents.send("musike:media-action", "toggle"),
+    },
+    {
+      icon: icon("next"),
+      tooltip: state.labels.next,
+      flags,
+      click: () => win.webContents.send("musike:media-action", "next"),
+    },
+  ];
+  win.setThumbarButtons(buttons);
+}
+
 function createSplash(): BrowserWindow {
   const splash = new BrowserWindow({
     width: 420,
@@ -108,6 +154,8 @@ function createSplash(): BrowserWindow {
 }
 
 function createMainWindow(url: string): BrowserWindow {
+  thumbarReady = false;
+  currentMedia = null;
   const state = readWindowState();
   const win = new BrowserWindow({
     ...state,
@@ -135,6 +183,15 @@ function createMainWindow(url: string): BrowserWindow {
   win.once("ready-to-show", () => {
     if (state.maximized) win.maximize();
     win.show();
+    // Windows needs time to create the taskbar button after the window is shown.
+    // Registering the toolbar while the window is hidden can leave it invisible.
+    if (process.platform === "win32") {
+      setTimeout(() => {
+        if (win.isDestroyed()) return;
+        thumbarReady = true;
+        if (currentMedia) setThumbarButtons(win, currentMedia);
+      }, 500);
+    }
   });
   win.on("close", () => saveWindowState(win));
 
@@ -207,6 +264,56 @@ ipcMain.on("musike:retry", (event) => {
   failed?.destroy();
 });
 
+// ── Windows taskbar thumbnail preview controls ──────────────────────────
+
+ipcMain.on("musike:media", (event, media: MediaState) => {
+  if (event.sender !== mainWindow?.webContents) return;
+  currentMedia = media;
+  if (mainWindow && process.platform === "win32" && thumbarReady) {
+    setThumbarButtons(mainWindow, media);
+  }
+});
+
+// ── Discord: "Listening to" on the person's profile ─────────────────────
+
+/**
+ * The Musike application on Discord's developer portal (discord.com/developers/applications): its name is what
+ * Discord shows ("Listening to Musike"). An Application ID is public (it ships in the app).
+ */
+const DISCORD_CLIENT_ID = process.env.MUSIKE_DISCORD_CLIENT_ID || "1577816510989078709";
+const discord = new DiscordPresence(DISCORD_CLIENT_ID);
+
+const isText = (v: unknown, max = 300): v is string => typeof v === "string" && v.length <= max;
+const isTime = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
+
+/** The web app's report, checked: only what Discord shows, and only links to YouTube. */
+function readPresence(v: unknown): Presence | null {
+  if (!v || typeof v !== "object") return null;
+  const p = v as Record<string, unknown>;
+  if (!isText(p.title) || !p.title.trim() || !isText(p.artist) || !isText(p.buttonLabel, 60) || !isTime(p.startedAt)) return null;
+  if (!isText(p.url) || !/^https:\/\/(www\.|music\.)?youtube\.com\/watch\?v=[\w-]{11}$/.test(p.url)) return null;
+  return {
+    title: p.title,
+    artist: p.artist,
+    album: isText(p.album) ? p.album : undefined,
+    art: isText(p.art, 1000) && p.art.startsWith("https://") ? p.art : undefined,
+    startedAt: p.startedAt,
+    endsAt: isTime(p.endsAt) ? p.endsAt : undefined,
+    url: p.url,
+    buttonLabel: p.buttonLabel,
+  };
+}
+
+ipcMain.on("musike:presence", (event, presence: unknown) => {
+  if (event.sender !== mainWindow?.webContents) return;
+  discord.set(readPresence(presence));
+});
+
+ipcMain.on("musike:presence-enabled", (event, on: unknown) => {
+  if (event.sender !== mainWindow?.webContents) return;
+  discord.setEnabled(on === true);
+});
+
 app.on("second-instance", () => {
   if (!mainWindow) return;
   if (mainWindow.isMinimized()) mainWindow.restore();
@@ -214,7 +321,10 @@ app.on("second-instance", () => {
 });
 
 app.on("window-all-closed", () => app.quit());
-app.on("before-quit", () => void server?.close());
+app.on("before-quit", () => {
+  discord.destroy();
+  void server?.close();
+});
 
 void app.whenReady().then(() => {
   // macOS needs an app menu: without the Edit menu, Cmd+C/V/A don't reach text fields, and Cmd+Q has no home.

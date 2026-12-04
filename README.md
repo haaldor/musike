@@ -18,7 +18,7 @@ Runs as a **Windows**, **macOS** and **Linux** app, as an **Android**, **Android
 
 <img src="docs/screenshots/home.jpg" alt="Musike playing Radiohead, with playlists, recently played and the Now Playing panel" width="900" />
 
-**[Download for Windows, macOS, Linux, Android and iPhone](https://github.com/Ernani1234/musike/releases/latest)** · [Run with Docker](#option-6-docker) · [Run from source](#option-7-node-server--browser)
+**[Download for Windows, macOS, Linux, Android and iPhone](https://github.com/Ernani1234/musike/releases/latest)** · [Run with Docker](#option-6-docker) · [Run from source](#option-7-node-server--browser) · [Support the project](#support-the-project)
 
 </div>
 
@@ -38,6 +38,8 @@ Runs as a **Windows**, **macOS** and **Linux** app, as an **Android**, **Android
 - [Project structure](#project-structure)
 - [Troubleshooting](#troubleshooting)
 - [Roadmap](#roadmap)
+- [Contributing](#contributing)
+- [Support the project](#support-the-project)
 - [Legal notice](#legal-notice)
 - [License](#license)
 
@@ -54,14 +56,18 @@ Musike started from the idea behind the old Discord music bots: a server that fe
 
 **Listen**
 - Search YouTube Music with **Songs**, **Videos** and **Albums** tabs, with suggestions as you type
-- Paste a **YouTube link** to play it right away
+- Paste a **YouTube link** to play it right away. A **playlist link** opens the whole playlist (up to 5,000 tracks) to play, shuffle or save as a Musike playlist
 - **Browse by genre:** the **Genres** button opens YouTube Music's genres (Rock, Pop, Hip-hop, Indie, Metal, Jazz…). See each genre's bands and artists (with "Load more") or all its songs in one list
 - **Artists:** greatest hits, plus every album and single
 - **Albums:** open any album and play it in its original order, shuffle it, or save it as a playlist in one click
 - **Search a list:** type several songs separated by commas ("Bohemian Rhapsody, Hotel California, …"). Musike finds each one, picks the best match (you can swap it) and lets you play, favorite or send them all to a playlist
+- **Lyrics:** the mic button (or `Y`) shows the lyrics of the track being played as a page in the middle of the app, with the sections and the player still around it; the sung line is highlighted and followed as the song goes, and clicking a line plays from it. Timed lyrics come from [LRCLIB](https://lrclib.net)
 - Queue with play next, shuffle and repeat (queue or track)
 - **Autoplay radio:** when the queue ends, it keeps going with similar songs
 - Instant seeking (HTTP Range streaming) and the next track preloaded
+- **Even volume:** tracks YouTube measured as louder than the rest are turned down, as YouTube does (Settings > Playback)
+- **Skips the parts with no music:** spoken intros and skits in music videos, as marked by the [SponsorBlock](https://sponsor.ajay.app) community. Musike asks by a 4-character prefix of the video's hash, so SponsorBlock never learns what you play
+- **Sleep timer:** the moon button pauses playback after 15, 30, 45 or 60 minutes, or at the end of the track that is playing
 
 **Video**
 - Video mode in the side panel, full screen on phones, or in a floating mini player
@@ -71,8 +77,10 @@ Musike started from the idea behind the old Discord music bots: a server that fe
 
 **Library**
 - Playlists, Favorites and recently played history
+- **Year in review:** minutes listened, your top songs and artists, your month, your time of day, your top day and longest streak, and your top 50 saved as a playlist in one click (Library > Your year in music; on Home in December and January). A song counts after 30 seconds of listening; the totals stay on your own server or phone, in `stats.json`
 - Select many tracks at once to play, favorite or add to a playlist
 - **Backup to a file** to move everything to another Musike: merge or replace, with a preview before importing
+- **Import from Spotify:** export your playlists with [Exportify](https://exportify.net) ("Export All"), pick the zip in **Settings > Import from Spotify**, and Musike finds every song on YouTube Music (title, artist and length must match). Each playlist comes over as a Musike playlist and "Liked Songs" become Favorites; songs it can't find are listed, and the import merges without deleting anything
 
 **Make it yours**
 - **English** and **Brazilian Portuguese**, switchable in Settings (per device). Server messages and the genre names and bios that come from YouTube Music follow the same language
@@ -82,6 +90,7 @@ Musike started from the idea behind the old Discord music bots: a server that fe
 
 **Desktop app (Windows, macOS and Linux)**
 - Native window with its own title bar, no browser
+- **Discord:** shows "Listening to" what plays on your Discord profile, with a "Listen on YouTube" button (Settings > Playback turns it off). It talks to the Discord app on the same computer; nothing else is involved
 - Windows installer with desktop and Start menu shortcuts; macOS app for Apple Silicon and Intel; Linux `.deb` and AppImage for x64 and arm64
 - Updating keeps your library (it's backed up automatically before each update)
 - Downloads and maintains the tools it needs (yt-dlp, Deno, FFmpeg)
@@ -168,7 +177,7 @@ On first launch, a screen shows the official tools being downloaded: **yt-dlp** 
 | Folder | Contents |
 |---|---|
 | `bin` | Musike's own yt-dlp, Deno and FFmpeg (updatable in Settings) |
-| `data` | `library.json` with playlists, favorites and history |
+| `data` | `library.json` with playlists, favorites and history; `stats.json` with the listening totals for the year in review |
 | `cache` | HD videos already downloaded |
 | `backups` | copies of the library made at each update |
 
@@ -262,7 +271,7 @@ docker compose up -d   # then open http://<that machine>:4180
 Or with plain Docker: `docker run -d -p 4180:4180 -v musike-data:/data -v musike-cache:/cache ghcr.io/ernani1234/musike`. To build the image from source instead: `docker build -t musike .`
 
 - A new image is published for every release; `docker compose pull && docker compose up -d` updates it. The library stays in the `/data` volume.
-- yt-dlp can also be updated from **Settings** without a new image (until the container is recreated).
+- yt-dlp can also be updated from **Settings** without a new image (until the container is recreated). To always have a channel, set `YTDLP_CHANNEL=nightly` (or `stable`): Musike updates yt-dlp to it at start and once a day, so a recreated container doesn't fall back to the image's version.
 - All the [environment variables](#configuration) work, e.g. `YTDLP_EXTRA_ARGS="--cookies /data/cookies.txt"` for YouTube's bot checks.
 
 > **Run it at home, not on a VPS:** YouTube blocks datacenter IPs ("Sign in to confirm you're not a bot"). A home server uses your residential IP.
@@ -340,6 +349,7 @@ On import the server validates every track (YouTube ID, sizes, `https://` images
 | `V` | Switch Audio / Video |
 | `F` | Cinema mode |
 | `Q` | Queue |
+| `Y` | Lyrics |
 | `/` | Search |
 | `?` | Shortcut list |
 
@@ -352,8 +362,10 @@ Server environment variables (all optional):
 | `PORT` | `4180` | HTTP port |
 | `HOST` | `0.0.0.0` | Use `127.0.0.1` to accept only this computer |
 | `YTDLP_PATH` | automatic | Forces a specific yt-dlp executable |
+| `YTDLP_CHANNEL` | | `nightly` or `stable`: keeps yt-dlp on that channel and up to date (at start and once a day). Unset: only Settings changes it |
 | `YTDLP_EXTRA_ARGS` | | Extra flags, e.g. `--cookies-from-browser firefox` |
-| `MUSIKE_DATA_DIR` | `server/data` (`/data` in Docker) | Where `library.json` lives |
+| `MUSIKE_DIRECT_AUDIO` | | `first`: start audio straight from YouTube's API (about half a second, as on Android), with yt-dlp as the fallback. By default yt-dlp comes first |
+| `MUSIKE_DATA_DIR` | `server/data` (`/data` in Docker) | Where `library.json` and `stats.json` live |
 | `MUSIKE_CACHE_DIR` | `server/cache` (`/cache` in Docker) | Downloaded HD videos |
 | `MUSIKE_CACHE_MAX_MB` | `2048` | Video cache limit (least recently played go first) |
 | `MUSIKE_BIN_DIR` | | Private tools folder (the desktop app uses `%APPDATA%\Musike\bin`) |
@@ -368,6 +380,8 @@ Every route answers JSON. Errors look like `{ "error": "message", "code"?: "tool
 |---|---|---|
 | `GET` | `/api/search?q=&type=song\|video` | Search YouTube Music |
 | `GET` | `/api/search/albums?q=` | Search albums |
+| `GET` | `/api/search/artists?q=` | Search artists |
+| `GET` | `/api/youtube-playlists/:id` | A public YouTube playlist (its link's `list=`), shaped like an album |
 | `GET` | `/api/suggest?q=` | Search suggestions |
 | `GET` | `/api/radio/:id` | Related tracks (radio) |
 | `GET` | `/api/genres` | YouTube Music genres |
@@ -376,6 +390,7 @@ Every route answers JSON. Errors look like `{ "error": "message", "code"?: "tool
 | `GET` | `/api/artists/:aid` | An artist's greatest hits, albums and singles |
 | `GET` | `/api/albums/:alid` | An album's tracks in order |
 | `GET` | `/api/video-for/:id?title=&artist=&duration=` | A song's official music video |
+| `GET` | `/api/lyrics/:id?title=&artist=&album=&duration=` | The track's lyrics (timed when available), or `null` |
 | `POST` | `/api/prepare/:id` | Resolves a stream before playing |
 | `GET` | `/api/stream/:id/audio` | Audio with HTTP Range |
 | `GET` | `/api/stream/:id/video?q=sd\|hd` | Video with HTTP Range |
@@ -399,6 +414,7 @@ musike/
 │     ├─ app.ts         routes and startup (used by the CLI, the desktop app and Docker)
 │     ├─ browse.ts      genres, artists, albums
 │     ├─ search.ts      search, suggestions, radio and official music videos
+│     ├─ lyrics.ts      lyrics from LRCLIB: timed lines, instrumental flag, 24 h cache
 │     ├─ ytdlp.ts       stream resolution, HD cache, error messages
 │     ├─ stream.ts      proxy with HTTP Range
 │     ├─ library.ts     playlists, favorites, history and backup import
@@ -411,7 +427,7 @@ musike/
 │     ├─ player/        playback engine (audio, video, queue, Media Session)
 │     ├─ components/    player, panels, cinema mode, Settings, backup
 │     ├─ views/         Home, Search, Library, playlists, genres, artists, albums
-│     ├─ i18n/          English (the source) and Portuguese
+│     ├─ i18n/          one file per language: English (the source), Portuguese...
 │     ├─ native/        Android: server code running in the app, streams, media controls
 │     ├─ tv/            Android TV: remote (D-pad) navigation and the 10-foot interface
 │     └─ stores/        state (zustand), appearance preferences
@@ -425,7 +441,7 @@ musike/
 
 **Design:** the identity (the equalizer M mark, the Volt color, Geist) and the layout rules are in [docs/design-system.md](docs/design-system.md). The UX study behind the layout is in [docs/ux-benchmark.md](docs/ux-benchmark.md).
 
-**Adding a language:** copy `web/src/i18n/pt.ts`, translate it (TypeScript fails the build if a key is missing), list it in `web/src/i18n/index.ts`, and add the server messages in `server/src/i18n.ts`.
+**Adding a language:** it's one file. Copy `web/src/i18n/pt.ts`, set the language's code and name, and translate it: the app finds it on its own, and TypeScript says if a text is missing. Step by step in [CONTRIBUTING.md](CONTRIBUTING.md#adding-a-language).
 
 ## Troubleshooting
 
@@ -466,11 +482,23 @@ iOS limits background playback for PWAs; Audio mode works better than Video.
 - [x] Android app (audio)
 - [x] iPhone app (audio, sideloaded)
 - [ ] Cloud sync for the library (today: [backup to a file](#moving-your-library-backup))
-- [ ] Import YouTube playlists from a link
+- [x] Import YouTube playlists from a link
 - [ ] Video mode on Android
 - [ ] Automatic updates for the desktop app
 
 Ideas and bug reports are welcome in [Issues](https://github.com/Ernani1234/musike/issues).
+
+## Contributing
+
+Pull requests are welcome: fixes, features and translations. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to set up the project, what makes a pull request quick to accept, and how to add a language (one file). Every pull request is checked automatically (types and builds).
+
+## Support the project
+
+Musike is free and open source, built and maintained in my spare time. If it's useful to you and you'd like to help me keep working on it, you can make a donation:
+
+<a href="https://buymeacoffee.com/powerede"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-support%20Musike-c3ec52?style=flat-square&labelColor=121318&logo=buymeacoffee&logoColor=white" alt="Buy me a coffee" /></a>
+
+Donations support the development of the software only: they don't buy access to any content, and Musike stays the same for everyone. The app has the same link in the sidebar (**Support the project**).
 
 ## Legal notice
 

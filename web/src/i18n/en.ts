@@ -1,7 +1,20 @@
 /**
  * English: Musike's own language and the source of truth for every other one.
  * Other languages are typed as `Messages`, so a missing or extra key fails the build.
+ *
+ * Each language is one file in this folder, found on its own (see index.ts): it exports `language` (its code and
+ * name) and its messages as the default export. To add one, copy pt.ts, translate it, and that's all.
  */
+
+/** A language's code and name, exported by every language file. */
+export interface Language {
+  /** BCP 47 code ("en", "pt-BR", "it"): saved in Settings, and sent to the server and to YouTube. */
+  id: string;
+  /** The language's name in itself, as language pickers show it ("Português (Brasil)"). */
+  name: string;
+}
+
+export const language: Language = { id: "en", name: "English" };
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -59,6 +72,8 @@ export const en = {
     favorites: "Favorites",
     recentlyPlayed: "Recently played",
     history: "History",
+    donate: "Support the project",
+    donateHint: "Make a donation to keep Musike going (opens Buy Me a Coffee)",
   },
 
   home: {
@@ -74,6 +89,40 @@ export const en = {
     create: "Create",
     playlistSub: (n: number) => `Playlist · ${count(n, "track", "tracks")}`,
     noPlaylists: "You don't have any playlists yet. Create one here or use any track's menu to start one.",
+  },
+
+  recap: {
+    pageTitle: "Year in review",
+    entry: (year: number) => `Your ${year} in music`,
+    entrySub: "Top songs, artists and more",
+    banner: (year: number) => `Your ${year} in music is ready`,
+    bannerBody: "The songs and artists you played the most, and when you listened.",
+    title: (year: number) => `Your ${year} in music`,
+    minutesListened: "minutes listened",
+    summary: (tracks: string, artists: string, plays: string) => `${tracks} songs by ${artists} artists, in ${plays} plays.`,
+    since: (date: string) => `Counted since ${date}, when Musike started keeping it.`,
+    topSong: "Your top song",
+    topSongs: "Top songs",
+    topArtists: "Top artists",
+    playsAndMinutes: (plays: string, minutes: string) => `${plays} plays · ${minutes} min`,
+    plays: (plays: string) => `${plays} plays`,
+    minutesShort: (minutes: string) => `${minutes} min`,
+    savePlaylist: (n: number) => `Save the top ${n} as a playlist`,
+    playlistName: (year: number) => `My top songs of ${year}`,
+    byMonth: "Minutes listened by month",
+    bestMonth: (month: string) => `${month.charAt(0).toUpperCase()}${month.slice(1)} was your month`,
+    when: "When you listen",
+    dayPart: { night: "You're a night owl", morning: "You're a morning listener", afternoon: "Afternoons are yours", evening: "Evenings are your time" },
+    dayPartBody: (minutes: string) => `${minutes} minutes in that part of the day.`,
+    topDay: "Your top day",
+    topDayBody: (minutes: string) => `${minutes} minutes of music that day.`,
+    streak: "Longest streak",
+    streakDays: (n: number) => count(n, "day", "days") + " in a row",
+    streakBody: "Days in a row with some music.",
+    year: "Year",
+    openFailed: "Couldn't open your year in review",
+    emptyTitle: (year: number) => `Nothing counted in ${year} yet`,
+    emptyBody: "Musike counts every song you listen to for 30 seconds or more, from this version on. Come back after a few days of music.",
   },
 
   collection: {
@@ -121,12 +170,15 @@ export const en = {
       video: "Toggle video",
       theater: "Maximize video",
       queue: "Queue",
+      lyrics: "Lyrics",
       search: "Search",
       help: "This list",
     },
   },
 
   player: {
+    skippedNonMusic: "Skipped a part with no music",
+    listenOnYoutube: "Listen on YouTube",
     repeatOff: "Repeat: off",
     repeatAll: "Repeat: queue",
     repeatOne: "Repeat: track",
@@ -177,11 +229,37 @@ export const en = {
     startRadio: "Start radio from this track",
     upNext: "Up next",
     tabPlaying: "Playing",
+    tabLyrics: "Lyrics",
     tabQueue: "Queue",
-    panel: "Now playing and queue",
+    panel: "Now playing, lyrics and queue",
     closePanel: "Close panel",
     backToPlayer: "Back to the player",
     showQueue: "Show queue",
+  },
+
+  lyrics: {
+    show: "Lyrics",
+    title: "Lyrics",
+    loading: "Looking for lyrics…",
+    none: "No lyrics found for this track.",
+    error: "Couldn't load the lyrics. Check your connection and try again.",
+    retry: "Try again",
+    instrumental: "Instrumental track: there are no lyrics to sing along.",
+    unsynced: "These lyrics have no timing, so the app can't follow the song. Click a line to play from it.",
+    source: "Lyrics from",
+  },
+
+  sleep: {
+    show: "Sleep timer",
+    title: "Sleep timer",
+    hint: "The timer counts down in real time; keep the app open.",
+    minutes: (n: number) => (n === 1 ? "1 minute" : `${n} minutes`),
+    endOfTrack: "End of track",
+    off: "Off",
+    remaining: (time: string) => `Pausing in ${time}`,
+    active: (time: string) => `Sleep timer: ${time}`,
+    atEnd: "Stops after this track",
+    ended: "Sleep timer: playback paused",
   },
 
   queue: {
@@ -208,6 +286,8 @@ export const en = {
   },
 
   trackMenu: {
+    select: "Select",
+    deselect: "Deselect",
     actionsFor: (title: string) => `Actions for ${title}`,
     playNow: "Play now",
     playNext: "Play next",
@@ -216,6 +296,7 @@ export const en = {
     addToPlaylist: "Add to playlist",
     removeFromPlaylist: "Remove from this playlist",
     openYoutube: "Open on YouTube",
+    goToArtist: "Go to artist",
   },
 
   trackList: {
@@ -238,6 +319,8 @@ export const en = {
     genres: "Genres",
     list: "Search a list",
     youtubeLink: "YouTube link",
+    ytPlaylistLink: "YouTube playlist",
+    ytPlaylistOpen: "Open it to play it whole or save it as a Musike playlist",
     linkError: "Couldn't open this link. Check that the video is public.",
     failed: "Search failed",
     nothingFound: "Nothing found",
@@ -249,6 +332,7 @@ export const en = {
       "Search for a song, artist or album. For music videos and live performances, use the Videos tab. You can also paste a YouTube link.",
     exploreGenres: "Browse by genre",
     albums: "Albums",
+    artists: "Artists",
   },
 
   batch: {
@@ -276,6 +360,7 @@ export const en = {
     all: "All",
     countShort: (n: number, total: number) => `${n} of ${total}`,
     count: (n: number, total: number) => `${n} of ${count(total, "song", "songs")}`,
+    remove: "Remove",
   },
 
   genre: {
@@ -310,6 +395,8 @@ export const en = {
   album: {
     fallbackName: "Album",
     openFailed: "Couldn't open this album",
+    ytFallbackName: "YouTube playlist",
+    ytOpenFailed: "Couldn't open this playlist",
     play: (title: string) => `Play ${title}`,
     shuffle: "Shuffle play",
     saveAsPlaylist: "Save as playlist",
@@ -320,6 +407,13 @@ export const en = {
 
   settings: {
     title: "Settings",
+    playback: "Playback",
+    normalize: "Even out the volume",
+    normalizeBody: "Turns down tracks YouTube measured as louder than the rest, as YouTube does",
+    skipNonMusic: "Skip the parts with no music",
+    skipNonMusicBody: "Spoken intros and skits in music videos, as marked by the SponsorBlock community",
+    discord: "Show on Discord",
+    discordBody: "\"Listening to\" on your Discord profile, while a song plays and Discord is open",
     appearance: "Appearance",
     theme: "Theme",
     dark: "Dark",
@@ -416,6 +510,31 @@ export const en = {
     newer: "This backup was made by a newer Musike. Update the app to import it.",
   },
 
+  spotify: {
+    title: "Import from Spotify",
+    body: 'Bring your Spotify playlists: open Exportify, sign in with Spotify and click "Export All". Then pick the zip it saves (or any of its CSV files). Musike finds every song on YouTube Music.',
+    open: "Open Exportify",
+    pick: "Choose file",
+    pickLabel: "Choose the Exportify zip or CSV files",
+    reading: "Reading",
+    files: (n: number) => `${n} files`,
+    summary: (playlists: number, songs: number) => `${count(playlists, "playlist", "playlists")} · ${count(songs, "song", "songs")}`,
+    matching: (done: number, total: number, found: number) => `Searching ${done}/${total} · ${found} found`,
+    keepOpen: "Big libraries take a few minutes. You can close Settings; the search keeps going.",
+    found: "found",
+    notFound: "not found",
+    failed: "search failed",
+    showMissing: "Songs not found",
+    mergeNote: '"Liked Songs" become Favorites. The import merges with your library and never deletes anything.',
+    stop: "Stop",
+    continueN: (n: number) => `Continue (${n})`,
+    importN: (n: number) => `Import ${count(n, "song", "songs")}`,
+    untitled: (n: number) => `Spotify playlist ${n}`,
+    unreadable: "Couldn't read the file. Pick the zip or CSV files Exportify saved.",
+    noCsv: "No CSV files here. Pick the zip Exportify saved, or its CSV files.",
+    notExportify: "These CSV files don't look like Exportify exports.",
+  },
+
   toasts: {
     dismiss: (message: string) => `${message}. Close notice`,
     addedFavorite: "Added to Favorites",
@@ -424,6 +543,8 @@ export const en = {
     addedFavorites: (n: number) => `${n} tracks added to Favorites`,
     playlistCreated: (name: string) => `Playlist "${name}" created`,
     playlistDeleted: "Playlist deleted",
+    removedFavorites: (n: number) => `${count(n, "track", "tracks")} removed from Favorites`,
+    removedFromPlaylist: (n: number) => `${count(n, "track", "tracks")} removed from the playlist`,
     addedTo: (name: string) => `Added to "${name}"`,
     addedManyTo: (n: number, name: string) => `${n} tracks added to "${name}"`,
     allAlreadyIn: (name: string) => `They were all in "${name}" already`,
@@ -433,3 +554,5 @@ export const en = {
 };
 
 export type Messages = typeof en;
+
+export default en;

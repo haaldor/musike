@@ -4,13 +4,14 @@ import {
   type Channel,
   type ErrorCode,
   type ImportResult,
+  type Lyrics,
   type MusikeApi,
   type Prepared,
   type SystemInfo,
   type SystemJob,
   type SystemMedia,
 } from "./apiTypes";
-import type { AlbumCard, AlbumPage, ArtistPage, Genre, GenreArtist, GenrePage, Library, Playlist, Track } from "./types";
+import type { AlbumCard, AlbumPage, ArtistCard, ArtistPage, Genre, GenreArtist, GenrePage, Library, Listen, Playlist, Recap, Track } from "./types";
 
 // The HTTP backend: the Musike server (web app, desktop app). The Android build swaps this module for native/api.ts.
 export * from "./apiTypes";
@@ -47,15 +48,30 @@ export const api: MusikeApi = {
     request<{ artists: GenreArtist[]; hasMore: boolean }>(`/api/genres/${encodeURIComponent(id)}/artists?offset=${offset}`),
   artist: (id: string, signal?: AbortSignal) => request<ArtistPage>(`/api/artists/${encodeURIComponent(id)}`, { signal }),
   album: (id: string, signal?: AbortSignal) => request<AlbumPage>(`/api/albums/${encodeURIComponent(id)}`, { signal }),
+  youtubePlaylist: (id: string, signal?: AbortSignal) =>
+    request<AlbumPage>(`/api/youtube-playlists/${encodeURIComponent(id)}`, { signal }),
   searchAlbums: (q: string, signal?: AbortSignal) =>
     request<{ albums: AlbumCard[] }>(`/api/search/albums?q=${encodeURIComponent(q)}`, { signal }).then((r) => r.albums),
+  searchArtists: (q: string, signal?: AbortSignal) =>
+    request<{ artists: ArtistCard[] }>(`/api/search/artists?q=${encodeURIComponent(q)}`, { signal }).then((r) => r.artists),
   /** The music video matching a song, or null when YouTube has none. */
   videoFor: (t: Track) =>
     request<{ track: Track | null }>(
       `/api/video-for/${t.id}?${new URLSearchParams({ title: t.title, artist: t.artist, duration: String(t.duration || "") })}`,
     ).then((r) => r.track),
-  prepare: (id: string, signal?: AbortSignal, kind: "audio" | "video" = "audio") =>
-    request<Prepared>(`/api/prepare/${id}?kind=${kind}`, {
+  lyrics: (t: Track, signal?: AbortSignal) =>
+    request<{ lyrics: Lyrics | null }>(
+      `/api/lyrics/${t.id}?${new URLSearchParams({
+        title: t.title,
+        artist: t.artist,
+        album: t.album ?? "",
+        duration: String(t.duration || ""),
+      })}`,
+      { signal },
+    ).then((r) => r.lyrics),
+  loudness: (id: string) => request<{ loudnessDb: number | null }>(`/api/loudness/${id}`).then((r) => r.loudnessDb),
+  prepare: (id: string, signal?: AbortSignal) =>
+    request<Prepared>(`/api/prepare/${id}`, {
       method: "POST",
       signal,
     }),
@@ -64,6 +80,8 @@ export const api: MusikeApi = {
   addFavorite: (t: Track) => request<{ favorites: Track[] }>(`/api/favorites/${t.id}`, { method: "PUT", json: t }),
   addFavorites: (tracks: Track[]) => request<{ favorites: Track[] }>("/api/favorites", { method: "POST", json: { tracks } }),
   removeFavorite: (id: string) => request<{ favorites: Track[] }>(`/api/favorites/${id}`, { method: "DELETE" }),
+  recordListen: (listen: Listen) => request<{ ok: boolean }>("/api/stats/listen", { method: "POST", json: listen }).then(() => {}),
+  recap: (year: number, signal?: AbortSignal) => request<{ recap: Recap | null }>(`/api/recap/${year}`, { signal }).then((r) => r.recap),
   pushHistory: (t: Track) => request<{ history: Track[] }>("/api/history", { method: "POST", json: t }),
   createPlaylist: (name: string, tracks: Track[] = []) =>
     request<Playlist>("/api/playlists", { method: "POST", json: { name, tracks } }),

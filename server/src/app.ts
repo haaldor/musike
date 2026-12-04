@@ -2,17 +2,20 @@ import { existsSync } from "node:fs";
 import { createServer } from "node:net";
 import fastifyStatic from "@fastify/static";
 import Fastify from "fastify";
-import { ALBUM_ID, album, ARTIST_ID, artist, GENRE_ID, genre, genreArtists, genres, searchAlbums } from "./browse.js";
+import { ALBUM_ID, album, ARTIST_ID, artist, GENRE_ID, genre, genreArtists, genres, searchAlbums, searchArtists, youtubePlaylist, YT_PLAYLIST_ID } from "./browse.js";
 import { config } from "./config.js";
 import * as library from "./library.js";
 import { fileStorage } from "./libraryFile.js";
 import { findVideoFor, radio, search, suggestions } from "./search.js";
 import { proxyStream, serveFile } from "./stream.js";
 import { langOf, msg, tr } from "./i18n.js";
-import { presentJob, startJob, systemInfo, type Channel } from "./system.js";
+import { lyricsFor } from "./lyrics.js";
+import { flushStats, recap, recordListen, sanitizeListen, useStatsStorage } from "./stats.js";
+import { keepChannel, presentJob, startJob, systemInfo, type Channel } from "./system.js";
 import { refreshTools, type Tools } from "./tools.js";
 import { HttpError, VIDEO_ID } from "./types.js";
 import { downloadHd, pruneCache, resolveStreams } from "./ytdlp.js";
+import { loudnessOf } from "./directAudio.js";
 
 function videoId(params: unknown): string {
   const id = (params as { id?: string }).id ?? "";
@@ -42,6 +45,7 @@ export interface RunningServer {
 /** Builds the Musike HTTP server (API + web app) and starts listening. */
 export async function startServer(opts: StartOptions = {}): Promise<RunningServer> {
   library.useLibraryStorage(fileStorage());
+  useStatsStorage(fileStorage(undefined, "stats.json"));
   const found = await refreshTools();
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "warn" } });
 
@@ -111,9 +115,21 @@ export async function startServer(opts: StartOptions = {}): Promise<RunningServe
     return album(alid, langOf(req));
   });
 
+  /** A public YouTube playlist from its link's `list=`, shaped like an album. */
+  app.get("/api/youtube-playlists/:plid", async (req) => {
+    const { plid } = req.params as { plid: string };
+    if (!YT_PLAYLIST_ID.test(plid)) throw new HttpError(400, msg("invalidYtPlaylist"));
+    return youtubePlaylist(plid, langOf(req));
+  });
+
   app.get("/api/search/albums", async (req) => {
     const { q } = req.query as { q?: string };
     return { albums: await searchAlbums(query(q), langOf(req)) };
+  });
+
+  app.get("/api/search/artists", async (req) => {
+    const { q } = req.query as { q?: string };
+    return { artists: await searchArtists(query(q), langOf(req)) };
   });
 
   /** The music video for a song, so "Vídeo" mode can show the clip instead of a still cover. */
@@ -124,12 +140,35 @@ export async function startServer(opts: StartOptions = {}): Promise<RunningServe
     return { track };
   });
 
+  // Lyrics (LRCLIB)
+
+  /** The track's lyrics, timed when LRCLIB has them timed: `lyrics` is null when there are none. */
+  app.get("/api/lyrics/:id", async (req) => {
+    const { title, artist, album, duration } = req.query as {
+      title?: string;
+      artist?: string;
+      album?: string;
+      duration?: string;
+    };
+    if (!title?.trim()) throw new HttpError(400, msg("missingTitle"));
+    const lyrics = await lyricsFor({
+      id: videoId(req.params),
+      title: title.slice(0, 200),
+      artist: (artist ?? "").slice(0, 200),
+      album: (album ?? "").slice(0, 200),
+      duration: Number(duration) || 0,
+    });
+    return { lyrics };
+  });
+
   // Playback
+
+  /** How loud YouTube measured the track (dB over its reference), for volume normalization; null when unknown. */
+  app.get("/api/loudness/:id", async (req) => ({ loudnessDb: await loudnessOf(videoId(req.params)) }));
 
   /** Resolves stream URLs ahead of time so the next track starts instantly. */
   app.post("/api/prepare/:id", async (req) => {
-    const { kind } = req.query as { kind?: string };
-    const r = await resolveStreams(videoId(req.params), kind === "video" ? "video" : "audio");
+    const r = await resolveStreams(videoId(req.params));
     return { id: r.id, title: r.title, duration: r.duration, hasSdVideo: !!r.video };
   });
 
@@ -173,6 +212,19 @@ export async function startServer(opts: StartOptions = {}): Promise<RunningServe
   });
 
   app.delete("/api/favorites/:id", async (req) => ({ favorites: await library.removeFavorite(videoId(req.params)) }));
+
+  /** A track heard for 30 seconds or more, for the year in review. */
+  app.post("/api/stats/listen", async (req) => {
+    await recordListen(sanitizeListen(req.body));
+    return { ok: true };
+  });
+
+  /** The year in review; `recap` is null when nothing was counted that year. */
+  app.get("/api/recap/:year", async (req) => {
+    const year = Number((req.params as { year: string }).year);
+    if (!Number.isInteger(year) || year < 2000 || year > 2200) throw new HttpError(400, msg("invalidListen"));
+    return { recap: await recap(year) };
+  });
 
   app.post("/api/history", async (req) => ({ history: await library.pushHistory(library.sanitizeTrack(req.body)) }));
 
@@ -221,7 +273,16 @@ export async function startServer(opts: StartOptions = {}): Promise<RunningServe
   await app.listen({ port, host });
 
   pruneCache().catch(() => {});
-  return { port, tools: found, close: () => app.close() };
+  const stopChannel = config.ytdlpChannel ? keepChannel(config.ytdlpChannel) : () => {};
+  return {
+    port,
+    tools: found,
+    close: async () => {
+      stopChannel();
+      await app.close();
+      await flushStats();
+    },
+  };
 }
 
 /** First free port from `start` (up to 10 tries), so a second copy or a dev server doesn't block launch. */

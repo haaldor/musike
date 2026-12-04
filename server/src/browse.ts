@@ -1,8 +1,10 @@
 import type { Innertube } from "youtubei.js";
-import { isLang, msg, type Lang } from "./i18n.js";
-import { sized, text, toTrack, withClient } from "./search.js";
+import { isLang, msg, tr, type Lang } from "./i18n.js";
+import { artistIdOf, sized, text, toTrack, withClient } from "./search.js";
 import type { Track } from "./types.js";
-import { HttpError, VIDEO_ID } from "./types.js";
+import { ARTIST_ID, HttpError, VIDEO_ID } from "./types.js";
+
+export { ARTIST_ID };
 
 export interface Genre {
   /** YouTube Music's opaque "params" for the genre page. */
@@ -40,6 +42,16 @@ export interface AlbumCard {
   art: string;
 }
 
+/** An artist as a search result. */
+export interface ArtistCard {
+  id: string;
+  name: string;
+  /** YouTube Music's own line, in the request's language: "Artist • 1.2M subscribers". */
+  info: string;
+  thumb: string;
+  art: string;
+}
+
 export interface ArtistPage {
   id: string;
   name: string;
@@ -66,7 +78,6 @@ export interface AlbumPage {
 export const ALBUM_ID = /^MPRE[\w-]{6,60}$/;
 
 export const GENRE_ID = /^[\w-]{8,120}={0,2}$/;
-export const ARTIST_ID = /^UC[\w-]{22}$/;
 
 const MINUTE = 60_000;
 const ARTISTS_PAGE = 40;
@@ -373,6 +384,7 @@ const albumPage = cached(60 * MINUTE, async (key): Promise<AlbumPage> => {
         title: text(i.title) || "Untitled",
         artist: (i.artists ?? []).map((a: { name?: string }) => text(a?.name)).filter(Boolean).join(", ") || artist,
         album: title,
+        artistId: artistIdOf(i.artists) ?? artistId ?? undefined,
         duration: i.duration?.seconds ?? 0,
         thumb: sized(cover.art, 120),
         art: cover.art,
@@ -395,7 +407,87 @@ const albumPage = cached(60 * MINUTE, async (key): Promise<AlbumPage> => {
 
 export const album = (id: string, lang: Lang) => albumPage(keyOf(lang, id));
 
+/**
+ * A public YouTube or YouTube Music playlist (the `list=` of its link). Mixes ("RD…") are made up on the fly for
+ * each viewer and can't be opened as a list; private ones ("LL", "WL") need a sign-in.
+ */
+export const YT_PLAYLIST_ID = /^(?!RD)[\w-]{12,64}$/;
+/** The server keeps up to this many tracks in a playlist (library.ts); reading further would be thrown away. */
+const YT_PLAYLIST_MAX = 5000;
+
+/** A YouTube playlist shown like an album, so it plays, shuffles and saves as a Musike playlist the same way. */
+const youtubePlaylistPage = cached(30 * MINUTE, async (key): Promise<AlbumPage> => {
+  const { lang, id } = parseKey(key);
+  const { header, items } = await withClient(async (yt) => {
+    let page: any = await yt.music.getPlaylist(id);
+    const header = page.header;
+    const items: any[] = [...(page.items ?? [])];
+    // A page holds about 100 tracks; the rest come in continuations.
+    while (page.has_continuation && items.length < YT_PLAYLIST_MAX) {
+      page = await page.getContinuation();
+      const more: any[] = [...(page.items ?? [])];
+      if (!more.length) break;
+      items.push(...more);
+    }
+    return { header, items };
+  }, lang).catch(() => {
+    throw new HttpError(502, msg("ytPlaylistUnavailable"));
+  });
+  // An editable playlist (the viewer's own) wraps the usual header in another one.
+  const head = header?.header ?? header;
+  const title = text(head?.title);
+  // Playlists without an owner on show come back as "N/A".
+  const owner = [text(head?.strapline_text_one), text(head?.author?.name)].find((o) => o && o !== "N/A") ?? "";
+  const cover = imagesOf(head);
+  const tracks = uniqueTracks(items.filter((i) => typeof i?.id === "string" && VIDEO_ID.test(i.id)).map((i) => toTrack(i, "song"))).slice(
+    0,
+    YT_PLAYLIST_MAX,
+  );
+  if (!title && !tracks.length) throw new HttpError(404, msg("ytPlaylistNotFound"));
+  return {
+    id,
+    title,
+    artist: owner,
+    artistId: null,
+    kind: tr(lang, msg("ytPlaylistKind")),
+    info: text(head?.second_subtitle) || text(head?.subtitle),
+    thumb: cover.thumb || tracks[0]?.thumb || "",
+    art: cover.art || tracks[0]?.art || "",
+    tracks,
+  };
+});
+
+export const youtubePlaylist = (id: string, lang: Lang) => youtubePlaylistPage(keyOf(lang, id));
+
+/**
+ * The albums in a search response, from every shelf, each once. The album shelf isn't always the first section:
+ * a "did you mean" or "showing results for" box, or a top-result card, can come before it.
+ */
+export function albumResults(result: any): AlbumCard[] {
+  const seen = new Set<string>();
+  const items = (Array.isArray(result?.contents) ? result.contents : []).flatMap(itemsOf);
+  return albumCards(items).filter((a) => !seen.has(a.id) && !!seen.add(a.id));
+}
+
 export async function searchAlbums(query: string, lang: Lang): Promise<AlbumCard[]> {
-  const result: any = await withClient((yt) => yt.music.search(query, { type: "album" }), lang);
-  return albumCards(itemsOf(result.contents?.[0]));
+  return albumResults(await withClient((yt) => yt.music.search(query, { type: "album" }), lang));
+}
+
+/** The artists in a search response, from every shelf, each once. */
+export function artistCards(result: any): ArtistCard[] {
+  const seen = new Set<string>();
+  const cards: ArtistCard[] = [];
+  for (const item of (Array.isArray(result?.contents) ? result.contents : []).flatMap(itemsOf)) {
+    const id = item?.id;
+    if (item?.item_type !== "artist" || typeof id !== "string" || !ARTIST_ID.test(id) || seen.has(id)) continue;
+    const name = text(item.name);
+    if (!name) continue;
+    seen.add(id);
+    cards.push({ id, name, info: text(item.subtitle), ...imagesOf(item) });
+  }
+  return cards;
+}
+
+export async function searchArtists(query: string, lang: Lang): Promise<ArtistCard[]> {
+  return artistCards(await withClient((yt) => yt.music.search(query, { type: "artist" }), lang));
 }

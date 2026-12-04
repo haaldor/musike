@@ -1,9 +1,14 @@
 /**
- * Messages the server sends to people (errors, update progress), in every language the app speaks.
- * They are kept as keys and translated when sent, so each device gets its own language.
+ * Messages the server sends to people (errors, update progress). They are kept as keys and translated when sent,
+ * so each device gets its own language.
+ *
+ * The app speaks any language that has a file in web/src/i18n. Translating these server messages too is optional:
+ * a language missing here (or a message missing in it) gets the English text. To add one, put its table in
+ * CATALOG below, typed `Partial<Record<MsgKey, string>>`.
  */
 
-export type Lang = "en" | "pt-BR";
+/** A language's code, as the app sends it ("en", "pt-BR", "it"). */
+export type Lang = string;
 type Params = Record<string, string | number>;
 
 const en = {
@@ -21,6 +26,7 @@ const en = {
   routeNotFound: "Route not found.",
   noFreePort: "No free port between {from} and {to}.",
   invalidTrack: "Invalid track.",
+  invalidListen: "Invalid listening report.",
   playlistNotFound: "Playlist not found.",
   playlistNameRequired: "Give the playlist a name.",
   genresUnavailable: "Couldn't load the genres right now. Try again.",
@@ -31,6 +37,10 @@ const en = {
   albumUnavailable: "Couldn't open this album right now. Try again.",
   albumNotFound: "Album not found.",
   invalidAlbum: "Invalid album.",
+  invalidYtPlaylist: "Invalid YouTube playlist link.",
+  ytPlaylistUnavailable: "Couldn't open this YouTube playlist. It may be private, or a mix made for one viewer.",
+  ytPlaylistNotFound: "YouTube playlist not found.",
+  ytPlaylistKind: "YouTube playlist",
   ytdlpMissing: "yt-dlp wasn't found on this computer. Open Settings in Musike to install it.",
   ytdlpTimeout: "yt-dlp took too long to answer.",
   ytdlpCantRun: "Couldn't run yt-dlp ({error}). Open Settings in Musike.",
@@ -72,6 +82,7 @@ const pt: Record<MsgKey, string> = {
   routeNotFound: "Rota não encontrada.",
   noFreePort: "Nenhuma porta livre entre {from} e {to}.",
   invalidTrack: "Faixa inválida.",
+  invalidListen: "Registro de escuta inválido.",
   playlistNotFound: "Playlist não encontrada.",
   playlistNameRequired: "Dê um nome à playlist.",
   genresUnavailable: "Não foi possível carregar os gêneros agora. Tente de novo.",
@@ -82,6 +93,10 @@ const pt: Record<MsgKey, string> = {
   albumUnavailable: "Não foi possível abrir este álbum agora. Tente de novo.",
   albumNotFound: "Álbum não encontrado.",
   invalidAlbum: "Álbum inválido.",
+  invalidYtPlaylist: "Link de playlist do YouTube inválido.",
+  ytPlaylistUnavailable: "Não foi possível abrir esta playlist do YouTube. Ela pode ser privada, ou um mix feito para quem o abriu.",
+  ytPlaylistNotFound: "Playlist do YouTube não encontrada.",
+  ytPlaylistKind: "Playlist do YouTube",
   ytdlpMissing: "O yt-dlp não foi encontrado neste computador. Abra Ajustes no Musike para instalar.",
   ytdlpTimeout: "O yt-dlp demorou demais para responder.",
   ytdlpCantRun: "Não foi possível executar o yt-dlp ({error}). Abra Ajustes no Musike.",
@@ -106,7 +121,7 @@ const pt: Record<MsgKey, string> = {
   ffmpegPackage: "Pacote do FFmpeg inesperado.",
 };
 
-const CATALOG: Record<Lang, Record<MsgKey, string>> = { en, "pt-BR": pt };
+const CATALOG: Record<Lang, Partial<Record<MsgKey, string>>> = { en, "pt-BR": pt };
 
 /** A message translated when it is sent: a key plus the values for its {placeholders}. */
 export interface Msg {
@@ -121,10 +136,13 @@ export const msg = (key: MsgKey, params?: Params): Msg => ({ key, params });
 
 export function tr(lang: Lang, text: Text): string {
   if (typeof text === "string") return text;
-  return CATALOG[lang][text.key].replace(/\{(\w+)\}/g, (all, name: string) => String(text.params?.[name] ?? all));
+  // The language itself ("pt-BR"), then its base language ("pt"), then English.
+  const table = CATALOG[lang] ?? CATALOG[lang.split("-")[0]!];
+  return (table?.[text.key] ?? en[text.key]).replace(/\{(\w+)\}/g, (all, name: string) => String(text.params?.[name] ?? all));
 }
 
-export const isLang = (v: unknown): v is Lang => v === "en" || v === "pt-BR";
+/** A well-formed language code. Whether the server has its messages doesn't matter: see `tr`. */
+export const isLang = (v: unknown): v is Lang => typeof v === "string" && /^[a-z]{2,3}(-[A-Z]{2})?$/.test(v);
 
 /** The language a request asked for. The app always says; anything else (media elements, curl) gets English. */
 export function langOf(req: { headers: Record<string, string | string[] | undefined> }): Lang {
@@ -133,4 +151,4 @@ export function langOf(req: { headers: Record<string, string | string[] | undefi
 }
 
 /** The code YouTube Music uses for its own words (genre names, artist bios). */
-export const youtubeLang = (lang: Lang) => (lang === "pt-BR" ? "pt" : "en");
+export const youtubeLang = (lang: Lang) => lang.split("-")[0]!;

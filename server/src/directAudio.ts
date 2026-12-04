@@ -3,7 +3,7 @@ import { text, withClient } from "./search.js";
 
 /**
  * A track's audio asked straight from YouTube's API, without yt-dlp. The Android app plays it this way, and the
- * server uses it first for audio, with yt-dlp as a fallback.
+ * server falls back to it when yt-dlp fails (YouTube's bot check on some connections, an outdated yt-dlp).
  *
  * YouTube only serves the first megabyte of a stream to most clients unless the request carries a proof-of-origin
  * token. A few clients don't need one; VISIONOS (the Apple Vision Pro app) is the one yt-dlp itself relies on, and
@@ -71,4 +71,35 @@ export async function directAudio(id: string, clients: string[], lang?: Lang): P
     }
   }
   throw new Error(reason);
+}
+
+const loudnessMemo = new Map<string, Promise<number | null>>();
+const LOUDNESS_MEMO_MAX = 2000;
+
+/**
+ * How loud YouTube measured a track's audio, in dB above its reference level (positive: louder than it). YouTube's
+ * own player turns those tracks down so one song isn't much louder than the next; Musike does the same with it.
+ * Null when YouTube doesn't say. Remembered, since it never changes.
+ */
+export function loudnessOf(id: string, clients: string[] = DEFAULT_CLIENTS): Promise<number | null> {
+  const known = loudnessMemo.get(id);
+  if (known) return known;
+  const job = (async () => {
+    for (const client of clients) {
+      try {
+        const info: any = await withClient((yt) => yt.getBasicInfo(id, { client: client as never }));
+        const formats: any[] = info.streaming_data?.adaptive_formats ?? [];
+        const db = formats.find((f) => f.has_audio && !f.has_video && typeof f.loudness_db === "number")?.loudness_db;
+        if (typeof db === "number" && Number.isFinite(db)) return Math.round(db * 100) / 100;
+      } catch {
+        // try the next client
+      }
+    }
+    return null;
+  })();
+  if (loudnessMemo.size >= LOUDNESS_MEMO_MAX) loudnessMemo.delete(loudnessMemo.keys().next().value!);
+  loudnessMemo.set(id, job);
+  // A failure isn't remembered: the next track change asks again.
+  job.then((db) => db === null && loudnessMemo.delete(id)).catch(() => loudnessMemo.delete(id));
+  return job;
 }

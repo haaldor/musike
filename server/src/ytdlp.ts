@@ -14,7 +14,10 @@ export interface StreamFormat {
   url: string;
   headers: Record<string, string>;
   mime: string;
-  /** Earliest time YouTube allows fetching this URL (ms). */
+  /**
+   * When YouTube starts serving the URL (ms since epoch). Some streams are held back for as long as the pre-roll
+   * ad would have played, and answer 403 until then; yt-dlp reports the moment as `available_at` and waits for it.
+   */
   availableAt?: number;
 }
 
@@ -37,6 +40,7 @@ interface RawFormat {
   abr?: number;
   protocol?: string;
   http_headers?: Record<string, string>;
+  /** Unix time (seconds) from which YouTube serves this format; see StreamFormat.availableAt. */
   available_at?: number;
 }
 
@@ -114,7 +118,8 @@ const isHttps = (f: RawFormat) => !f.protocol || f.protocol === "https";
 
 function toStream(f: RawFormat, kind: "audio" | "video"): StreamFormat {
   const mime = kind === "audio" ? (f.ext === "webm" ? "audio/webm" : "audio/mp4") : "video/mp4";
-  return { formatId: f.format_id, url: f.url!, headers: f.http_headers ?? {}, mime, availableAt: (f.available_at ?? 0) * 1000 };
+  const availableAt = typeof f.available_at === "number" && f.available_at > 0 ? f.available_at * 1000 : undefined;
+  return { formatId: f.format_id, url: f.url!, headers: f.http_headers ?? {}, mime, availableAt };
 }
 
 function pickAudio(formats: RawFormat[]): RawFormat | undefined {
@@ -142,28 +147,29 @@ function expiryOf(url: string): number {
 const cache = new Map<string, Promise<Resolved>>();
 const resolvedAt = new Map<string, Resolved>();
 
-// Clients for direct audio (see directAudio.ts), refreshed from the repository.
+// When yt-dlp fails, the clients to ask YouTube directly (see directAudio.ts), refreshed from the repository.
 // Read lazily: directAudio.ts and this module import each other through search.ts.
 let directClients: string[] | null = null;
 let directClientsAt = 0;
 
-function clientsForDirect(): string[] {
+async function clientsForDirect(): Promise<string[]> {
   if (Date.now() - directClientsAt > 6 * 3600_000) {
     directClientsAt = Date.now();
-    // Refresh in the background so GitHub can't delay playback.
-    void fetchRemoteClients().then((clients) => { directClients = clients ?? directClients; });
+    directClients = (await fetchRemoteClients()) ?? directClients;
   }
   return directClients ?? DEFAULT_CLIENTS;
 }
 
 /**
- * Fast path for audio; also a fallback when yt-dlp fails to resolve video.
+ * Plan B for audio: YouTube's bot check stops yt-dlp on some connections (VPNs, shared networks), and a YouTube
+ * change can break it until it's updated. Asking YouTube for the audio directly often still works. Video stays
+ * yt-dlp's job.
  */
-async function resolveDirect(id: string, ytdlpError?: unknown): Promise<Resolved> {
+async function resolveDirect(id: string, ytdlpError: unknown): Promise<Resolved> {
   // Removed, private or age-restricted videos won't play any other way either.
   if (ytdlpError instanceof HttpError && (ytdlpError.status === 403 || ytdlpError.status === 404)) throw ytdlpError;
   try {
-    const direct = await directAudio(id, clientsForDirect());
+    const direct = await directAudio(id, await clientsForDirect());
     return {
       id,
       title: direct.title,
@@ -171,19 +177,18 @@ async function resolveDirect(id: string, ytdlpError?: unknown): Promise<Resolved
       audio: { formatId: "direct", url: direct.url, headers: {}, mime: direct.mime },
       expiresAt: direct.expiresAt - 10 * 60_000,
     };
-  } catch (err) {
-    throw ytdlpError ?? err; // Preserve yt-dlp's more useful error when it was tried first.
+  } catch {
+    throw ytdlpError; // yt-dlp's error says more, and may offer the update
   }
 }
 
-export function resolveStreams(id: string, kind: "audio" | "video" = "video", ytdlpOnly = false): Promise<Resolved> {
-  const key = `${kind}:${id}`;
-  const done = resolvedAt.get(key);
+export function resolveStreams(id: string): Promise<Resolved> {
+  const done = resolvedAt.get(id);
   if (done && done.expiresAt > Date.now()) return Promise.resolve(done);
-  const inflight = cache.get(key);
+  const inflight = cache.get(id);
   if (inflight) return inflight;
 
-  const extract = () => run(["-J", "--no-playlist", "--no-warnings", `https://www.youtube.com/watch?v=${id}`], RESOLVE_TIMEOUT_MS)
+  const job = run(["-J", "--no-playlist", "--no-warnings", `https://www.youtube.com/watch?v=${id}`], RESOLVE_TIMEOUT_MS)
     .then((stdout): Resolved => {
       const info = JSON.parse(stdout) as { title: string; duration?: number; formats: RawFormat[] };
       const audio = pickAudio(info.formats);
@@ -197,22 +202,46 @@ export function resolveStreams(id: string, kind: "audio" | "video" = "video", yt
         video: video ? toStream(video, "video") : undefined,
         expiresAt: expiryOf(audio.url!),
       };
-    });
-  const job = (kind === "audio"
-    ? (ytdlpOnly ? extract() : resolveDirect(id).catch(extract))
-    : extract().catch((err) => resolveDirect(id, err)))
+    })
+    .catch((err) => resolveDirect(id, err))
     .then((resolved) => {
-      resolvedAt.set(key, resolved);
+      resolvedAt.set(id, resolved);
       return resolved;
     })
-    .finally(() => cache.delete(key));
+    .finally(() => cache.delete(id));
 
-  cache.set(key, job);
+  cache.set(id, job);
   return job;
 }
 
-export function invalidate(id: string, kind: "audio" | "video" = "video") {
-  resolvedAt.delete(`${kind}:${id}`);
+export function invalidate(id: string) {
+  resolvedAt.delete(id);
+  directResolved.delete(id);
+}
+
+const directResolved = new Map<string, StreamFormat & { expiresAt: number }>();
+
+/**
+ * The audio stream to play now. A full yt-dlp resolution already at hand (prefetched) is used as is. Otherwise,
+ * with MUSIKE_DIRECT_AUDIO=first, YouTube's API is asked directly: no yt-dlp process to start, and the VISIONOS
+ * client it uses isn't held back. yt-dlp remains the way when that fails, and for video.
+ */
+export async function resolveAudio(id: string): Promise<StreamFormat> {
+  const full = resolvedAt.get(id);
+  if (full && full.expiresAt > Date.now()) return full.audio;
+  if (config.directAudioFirst) {
+    const hit = directResolved.get(id);
+    if (hit && hit.expiresAt > Date.now()) return hit;
+    try {
+      const d = await directAudio(id, await clientsForDirect());
+      const fmt = { formatId: "direct", url: d.url, headers: {}, mime: d.mime, expiresAt: d.expiresAt - 10 * 60_000 };
+      directResolved.set(id, fmt);
+      return fmt;
+    } catch {
+      // yt-dlp below says more when it fails too
+    }
+  }
+  return (await resolveStreams(id)).audio;
 }
 
 const downloads = new Map<string, Promise<string>>();

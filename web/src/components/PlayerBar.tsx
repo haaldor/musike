@@ -3,9 +3,12 @@ import { cn } from "../lib/format";
 import { useT } from "../i18n";
 import { selectCurrent, usePlayer, useStatusText } from "../player/player";
 import { useUi } from "../stores/ui";
+import { ArtistLink } from "./ArtistLink";
 import { Artwork } from "./Artwork";
-import { FavoriteButton, ModeSwitch, Scrubber, Transport, Volume } from "./Controls";
+import { FavoriteButton, ModeSwitch, Scrubber, Transport, Volume, VolumePopover } from "./Controls";
 import { IconButton } from "./IconButton";
+import { LyricsButton, useLyricsNavigation } from "./Lyrics";
+import { SleepTimerButton } from "./SleepTimer";
 
 /** Desktop and tablet player: a floating island under the content. */
 export function PlayerBar() {
@@ -14,7 +17,9 @@ export function PlayerBar() {
   const t = useT();
   const status = usePlayer((s) => s.status);
   const panelOpen = useUi((s) => s.panelOpen || s.drawerOpen);
-  const panelTab = useUi((s) => s.panelTab);
+  const storeTab = useUi((s) => s.panelTab);
+  // On the lyrics page the panel hides its Lyrics tab and shows Playing instead.
+  const panelTab = useLyricsNavigation().atLyrics && storeTab === "lyrics" ? "playing" : storeTab;
   const togglePanel = useUi((s) => s.togglePanel);
   const setShortcutsOpen = useUi((s) => s.setShortcutsOpen);
 
@@ -35,7 +40,7 @@ export function PlayerBar() {
               <div className="min-w-0">
                 <p className="truncate text-sm font-medium">{track.title}</p>
                 <p className={cn("truncate text-[13px]", status === "error" ? "text-danger" : "text-fg-2")}>
-                  {statusText ?? track.artist}
+                  {statusText ?? <ArtistLink track={track} />}
                 </p>
               </div>
               <FavoriteButton track={track} size="sm" />
@@ -52,6 +57,8 @@ export function PlayerBar() {
 
         <div className="flex items-center justify-end gap-1">
           <ModeSwitch className="max-2xl:hidden" />
+          <SleepTimerButton />
+          <LyricsButton />
           <IconButton
             label={t.player.queue}
             size="sm"
@@ -69,6 +76,7 @@ export function PlayerBar() {
             <SidebarSimpleIcon size={18} mirrored />
           </IconButton>
           <Volume className="max-lg:hidden" />
+          <VolumePopover className="lg:hidden" />
           <IconButton label={t.player.shortcuts} size="sm" onClick={() => setShortcutsOpen(true)} className="max-xl:hidden">
             <KeyboardIcon size={18} />
           </IconButton>
